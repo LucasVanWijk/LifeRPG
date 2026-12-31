@@ -155,6 +155,8 @@ export interface CalEvent {
   location: string;
   notes: string;
   companions: string[];
+  /** Reminder, in minutes before the start (before midnight for an all-day event). Null when switched off on purpose. */
+  remind?: number | null;
   updated?: number;
   /** Link to the Google Calendar copy of this event. */
   g?: GoogleLink;

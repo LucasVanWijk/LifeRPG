@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { addDays, dayDiff, todayISO } from '../domain/dates';
+import { addDays, dayDiff, shortDate, todayISO } from '../domain/dates';
 import { linkedQuests, prepQuest } from '../domain/quests';
 import type { LevelUp, Outcome, Toast } from '../domain/logic';
 import { adjustAmount, completeQuest, countToday, deleteCampaign, deleteQuest, patchQuest, setStatus, settleCampaigns, toggleHabit, undoQuest } from '../domain/logic';
@@ -13,6 +13,9 @@ import { driveConfigured, lastSync } from '../drive';
 import { finishRedirect, getToken, onTokenChange, peekToken, requireScopes, setTabReader, CALENDAR_SCOPE } from '../google';
 import type { EventCache, GCalConfig } from '../gcal';
 import { insertEvent as gInsert, listCalendars, loadCache, loadConfig, patchEvent as gPatch, pullEvents, removeEvent as gRemove, saveCache, saveConfig, timeZone, toGoogle, fromGoogle } from '../gcal';
+import { allowed, fileDirty, fileSeen, fileSyncedAt, forgetHandle, handleIo, loadHandle, pickFile, recordFile, setFileDirty, syncFileOnce } from '../filesync';
+import { dueReminders } from '../domain/reminders';
+import { notify, notifyState, remindedTo, setRemindedTo } from '../notify';
 import { applyChanges, syncRound } from '../gcalsync';
 import type { CalEvent, Campaign, Data, Habit, QuadKey, Quest, Status, Tombstone } from '../domain/model';
 import { emptyData, QM } from '../domain/model';
@@ -358,6 +361,59 @@ function useStoreValue() {
     return () => { document.removeEventListener('visibilitychange', onVis); window.clearInterval(t); off(); };
   }, [runSync]);
 
+  // ── Sync through a file (Proton Drive's folder on a computer) ──
+  const [fsync, setFsync] = useState<SyncState & { name?: string }>({ status: 'off' });
+  const fileRef = useRef<Awaited<ReturnType<typeof loadHandle>>>(null);
+  const fBusy = useRef(false);
+  const fMerged = useRef<Data | null>(null);
+  const runFile = useCallback(async (interactive: boolean) => {
+    const h = fileRef.current;
+    if (!h || fBusy.current) return;
+    fBusy.current = true;
+    let sent = false;
+    try {
+      if (!(await allowed(h, interactive))) { setFsync((s) => ({ ...s, status: 'paused', error: undefined })); return; }
+      setFsync((s) => ({ ...s, status: 'syncing', error: undefined }));
+      const snapshot = dataRef.current;
+      sent = fileDirty();
+      setFileDirty(false);
+      const r = await syncFileOnce(handleIo(h), snapshot, sent, fileSeen());
+      if (fileRef.current !== h) return;
+      recordFile(r.modified);
+      let next = r.data;
+      if (dataRef.current !== snapshot) { next = next === snapshot ? dataRef.current : mergeData(dataRef.current, next, Date.now()); setFileDirty(true); }
+      if (next !== dataRef.current) { fMerged.current = next; commitRaw(next); }
+      setFsync((s) => ({ ...s, status: 'idle', at: fileSyncedAt() }));
+    } catch (e) {
+      if (fileRef.current !== h) return;
+      if (sent) setFileDirty(true);
+      const gone = e instanceof DOMException && e.name === 'NotFoundError';
+      setFsync((s) => ({ ...s, status: 'error', error: gone ? 'The file is gone. Choose it again.' : e instanceof Error ? e.message : 'Sync failed.' }));
+    } finally { fBusy.current = false; }
+  }, [commitRaw]);
+  const firstFile = useRef(true);
+  useEffect(() => {
+    if (firstFile.current) { firstFile.current = false; return; }
+    if (fMerged.current === dataRef.current) { fMerged.current = null; return; }
+    if (!fileRef.current) return;
+    setFileDirty(true);
+    const t = window.setTimeout(() => void runFile(false), 4000);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, syncKey);
+  useEffect(() => {
+    void loadHandle().then((h) => {
+      if (!h || fileRef.current) return;
+      fileRef.current = h;
+      setFsync({ status: 'paused', name: h.name, at: fileSyncedAt() });
+      void runFile(false);
+    });
+    const onVis = () => void runFile(false);
+    document.addEventListener('visibilitychange', onVis);
+    const t = window.setInterval(onVis, 60_000);
+    return () => { document.removeEventListener('visibilitychange', onVis); window.clearInterval(t); };
+  }, [runFile]);
+
   // ── Google Calendar ──
   const [gcfg, setGcfg] = useState<GCalConfig>(loadConfig);
   const [gcache, setGcache] = useState<EventCache>(loadCache);
@@ -426,6 +482,29 @@ function useStoreValue() {
     const extra = gcfg.shown.flatMap((c) => gcache[c] ?? []);
     return extra.length ? { ...data, events: [...data.events, ...extra] } : data;
   }, [data, gcfg.on, gcfg.shown, gcache]);
+
+  // ── Event reminders ──
+  const calRef = useRef(cal);
+  calRef.current = cal;
+  useEffect(() => {
+    const check = () => {
+      const hidden = document.visibilityState === 'hidden';
+      // Nobody would see it now: keep it for when the app is opened again.
+      if (hidden && notifyState() !== 'granted') return;
+      const now = Date.now(), from = remindedTo(now);
+      const due = dueReminders(calRef.current.events, from, now);
+      setRemindedTo(now);
+      if (!due.length) return;
+      const when = (d: (typeof due)[number]) => (d.day === todayISO() ? 'Today' : d.day === addDays(todayISO(), 1) ? 'Tomorrow' : shortDate(d.day)) + (d.event.allDay ? '' : ' at ' + d.event.startTime) + (d.event.location ? ' · ' + d.event.location : '');
+      if (!hidden) showToasts(due.slice(-3).map((d) => ({ text: d.event.title, sub: when(d) })));
+      // Google sends its own notification for events it holds.
+      for (const d of due) if (!(gcfgRef.current.on && d.event.g)) void notify(d.event.title, when(d), d.key);
+    };
+    check();
+    document.addEventListener('visibilitychange', check);
+    const t = window.setInterval(check, 20_000);
+    return () => { document.removeEventListener('visibilitychange', check); window.clearInterval(t); };
+  }, [showToasts]);
 
   const actions = useMemo(() => {
     // Every action starts from the guild as it is now.
@@ -657,11 +736,11 @@ function useStoreValue() {
         commit({ ...d(), guild: null });
         setUi({ profileOpen: false, advSheet: null, offerSheet: null, reportSheet: null, buildSheet: null, away: null, chronicleOpen: false });
       },
-      found(f: G.Founding, championId: string) {
-        const fresh = G.found(f, Date.now());
+      found(f: G.Founding, starter: number) {
+        const fresh = G.found(f, Date.now(), starter);
         const g = carry.current ? { ...fresh, ...carry.current } : fresh;
         carry.current = null;
-        const c = G.setChampion(g, championId);
+        const c = G.setChampion(g, g.adventurers[0].id);
         commit({ ...dataRef.current, guild: c.ok ? c.guild : g });
         setUi({ tab: 'guild', guildTab: 'board' });
       },
@@ -724,8 +803,25 @@ function useStoreValue() {
       /** Renews the sign-in (a tap) and syncs. */
       syncNow() { return runSync(true); },
 
+      // Sync through a file
+      async connectFile(kind: 'new' | 'existing') {
+        try {
+          const h = await pickFile(kind);
+          if (!h) return;
+          fileRef.current = h;
+          setFileDirty(true);
+          setFsync({ status: 'paused', name: h.name });
+          await runFile(true);
+        } catch (e) { showToast('Could not use that file', e instanceof Error ? e.message : 'Try another one.'); }
+      },
+      syncFileNow() { return runFile(true); },
+      async disconnectFile() { fileRef.current = null; setFsync({ status: 'off' }); await forgetHandle(); },
+      /** Adds what another device's backup holds to this log, item by item. */
+      mergeIn(other: Data) { commitRaw(mergeData(d(), other, Date.now())); },
+
       // Backup
-      replaceData(next: Data) { commitRaw(next); setUi({ openId: null, gDetail: null, campaign: '', profileOpen: false }); },
+      /** Also lets go of the sync file, which would otherwise merge the old log straight back in. */
+      replaceData(next: Data) { if (fileRef.current) { fileRef.current = null; setFsync({ status: 'off' }); void forgetHandle(); } commitRaw(next); setUi({ openId: null, gDetail: null, campaign: '', profileOpen: false }); },
 
       /** Generic edit for Glossary data that never pays out. */
       update(fn: (d: Data) => Data) { commit(fn(d())); },
@@ -743,10 +839,10 @@ function useStoreValue() {
       openQuest(id: number) { setUi({ openId: id, newOpen: false, campSheet: null, eventSheet: null, sheetMode: 'view' }); },
       openEvent(id: number | 'new') { setUi({ eventSheet: id, eventMode: id === 'new' ? 'edit' : 'view', openId: null, newOpen: false }); },
     };
-  }, [today, commit, commitRaw, apply, showToast, setUi, tick, runSync, runGcal, setG]);
+  }, [today, commit, commitRaw, apply, showToast, setUi, tick, runSync, runFile, runGcal, setG]);
 
   const canUndo = !!toast?.undo && !!undoRef.current && sameLog(data, undoRef.current.after);
-  return { today, data, ui, setUi, toast, lastToast, canUndo, isDesk, scrollRef, showToast, actions, sync, cal, gcfg, gstate };
+  return { today, data, ui, setUi, toast, lastToast, canUndo, isDesk, scrollRef, showToast, actions, sync, fsync, cal, gcfg, gstate };
 }
 
 export type Store = ReturnType<typeof useStoreValue>;

@@ -25,6 +25,20 @@ describe('conversion', () => {
   });
 });
 
+describe('reminders', () => {
+  const g = (reminders: object) => fromGoogle({ id: 'a', start: { date: '2026-11-20' }, end: { date: '2026-11-21' }, reminders } as never, 'primary')!.remind;
+  it('are sent only when chosen here, and None switches Google\'s own off', () => {
+    expect(toGoogle(ev(), 'UTC')).not.toHaveProperty('reminders');
+    expect(toGoogle(ev({ remind: 30 }), 'UTC').reminders).toEqual({ useDefault: false, overrides: [{ method: 'popup', minutes: 30 }] });
+    expect(toGoogle(ev({ remind: null }), 'UTC').reminders).toEqual({ useDefault: false, overrides: [] });
+  });
+  it('are read when Google has a single pop-up', () => {
+    expect(g({ useDefault: false, overrides: [{ method: 'popup', minutes: 10 }] })).toBe(10);
+    expect(g({ useDefault: true })).toBeUndefined();
+    expect(g({ useDefault: false, overrides: [{ method: 'popup', minutes: 10 }, { method: 'email', minutes: 60 }] })).toBeUndefined();
+  });
+});
+
 describe('resolve', () => {
   const g = { cal: 'c', id: 'x', rev: 'R1', at: 100 };
   it('keeps, pulls, pushes, and lets the newest win a conflict', () => {

@@ -33,3 +33,9 @@ self.addEventListener('fetch', (e) => {
     })),
   );
 });
+
+// Tapping a reminder opens the app, or brings it to the front.
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => (list[0] ? list[0].focus() : self.clients.openWindow('./?screen=calendar'))));
+});

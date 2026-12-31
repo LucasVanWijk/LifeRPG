@@ -2,6 +2,7 @@ import { useEffect, useReducer, useRef, useState } from 'react';
 import { exportBackup, lastExport } from '../backup';
 import { download, driveConfigured, driveHasNewer, findFile, getToken, lastSync, loadGis, recordSync, upload } from '../drive';
 import { deviceName, payload } from '../sync';
+import { fileSyncSupported } from '../filesync';
 import type { StorageState } from '../storage';
 import { storageState } from '../storage';
 import { canPromptInstall, isInstalled, isIos, onInstallChange, promptInstall } from '../pwa';
@@ -28,8 +29,8 @@ function summary(d: Data) {
 }
 
 /** Picks a backup file, checks it, and asks before replacing the current log. */
-export function useImport() {
-  const { actions, showToast } = useStore();
+export function useImport(merge = false) {
+  const { actions, showToast, fsync } = useStore();
   const input = useRef<HTMLInputElement>(null);
   const onFile = async (file: File | undefined) => {
     if (!file) return;
@@ -38,9 +39,18 @@ export function useImport() {
     if (input.current) input.current.value = '';
     if (!d) { showToast("That file isn't a Questlog backup", file.name); return; }
     const next = d;
+    if (merge) {
+      actions.confirm({
+        title: 'Merge this file?',
+        body: 'It holds ' + summary(next) + '. Anything new or more recently changed in it is added to this log; nothing else changes.',
+        confirmLabel: 'Merge file', tone: 'go',
+        onConfirm: () => { actions.mergeIn(next); showToast('File merged', file.name); },
+      });
+      return;
+    }
     actions.confirm({
       title: 'Restore this backup?',
-      body: 'It holds ' + summary(next) + '. It replaces everything in this browser.',
+      body: 'It holds ' + summary(next) + '. It replaces everything in this browser.' + (fsync.status === 'off' ? '' : ' Sync through a file is turned off, so the synced log stays as it is.'),
       confirmLabel: 'Restore backup',
       onConfirm: () => { actions.replaceData(next); showToast('Backup restored', next.guild?.name ?? 'Your quest log'); },
     });
@@ -127,7 +137,7 @@ function ThemeSection() {
 }
 
 export function ProfileSheet() {
-  const { data, setUi, today, actions, showToast } = useStore();
+  const { data, setUi, today, actions, showToast, fsync } = useStore();
   const g = data.guild;
   const [lastExportDay, setLastExport] = useState(lastExport);
   const [stored, setStored] = useState<StorageState>('unknown');
@@ -145,7 +155,7 @@ export function ProfileSheet() {
 
   const startOver = () => actions.confirm({
     title: 'Start over?',
-    body: 'This erases every quest, habit, campaign, Glossary entry and your guild in this browser. Export a backup first if you might want it back.',
+    body: 'This erases every quest, habit, campaign, Glossary entry and your guild in this browser. Export a backup first if you might want it back.' + (fsync.status === 'off' ? '' : ' Sync through a file is turned off, and the synced file keeps the old log.'),
     confirmLabel: 'Erase everything',
     onConfirm: () => { actions.replaceData(emptyData()); showToast('A fresh log', 'Everything was erased'); },
   });
@@ -188,6 +198,8 @@ export function ProfileSheet() {
       <ThemeSection />
 
       <DriveSection />
+
+      <FileSection />
 
       <CalendarSection />
 
@@ -293,6 +305,44 @@ function DriveSection() {
           <button className="btn btn-secondary" onClick={load} disabled={busy} style={{ minHeight: 46 }}>Load from Drive</button>
         </div>
       </details>
+    </div>
+  );
+}
+
+/** Sync through a file in a folder that a cloud drive's own app keeps in sync, for drives an app can't connect to, like Proton Drive. */
+function FileSection() {
+  const { actions, fsync } = useStore();
+  const merge = useImport(true);
+  const on = fsync.status !== 'off';
+  const status = fsync.status === 'syncing' ? 'Syncing…' : fsync.status === 'paused' ? 'Paused: the browser asks again before Questlog may use the file. Tap Resume.'
+    : fsync.status === 'error' ? (fsync.error ?? 'Sync failed.') : 'Up to date.';
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <h3 style={{ fontSize: 22 }}>Proton Drive</h3>
+      <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+        Proton doesn't let other apps connect to your Drive yet, so Questlog syncs through a file in the folder that the Proton Drive app keeps in sync on your computer. Changes from every computer are merged item by item. Any other synced folder works too.
+      </p>
+      {!fileSyncSupported()
+        ? <p style={{ margin: 0, fontSize: 13 }}>This browser can't keep a file open for syncing; Chrome and Edge on a computer can. Here you can merge the file by hand: download it from Proton Drive, then choose it below.</p>
+        : on
+          ? <>
+              <p className="tnum" style={{ margin: 0, fontSize: 13 }}><strong>Sync:</strong> {status}
+                <span className="muted" style={{ display: 'block' }}>{fsync.name}{fsync.at ? ' · last synced ' + new Date(fsync.at).toLocaleString() : ''}</span>
+              </p>
+              <div className="two-col">
+                <button className="btn btn-primary inked" onClick={() => void actions.syncFileNow()} disabled={fsync.status === 'syncing'} style={{ minHeight: 46 }}>{fsync.status === 'paused' ? 'Resume' : 'Sync now'}</button>
+                <button className="btn btn-secondary" onClick={() => void actions.disconnectFile()} style={{ minHeight: 46 }}>Turn off</button>
+              </div>
+            </>
+          : <>
+              <div className="two-col">
+                <button className="btn btn-primary inked" onClick={() => void actions.connectFile('new')} style={{ minHeight: 46 }}>Create the sync file</button>
+                <button className="btn btn-secondary" onClick={() => void actions.connectFile('existing')} style={{ minHeight: 46 }}>Use an existing file</button>
+              </div>
+              <p className="muted" style={{ margin: 0, fontSize: 12 }}>Create it once, in your Proton Drive folder. On your other computers, choose that same file with Use an existing file: creating it again would empty it.</p>
+            </>}
+      <button className="btn btn-secondary" onClick={merge.open} style={{ minHeight: 46 }}>Merge a file by hand</button>
+      {merge.field}
     </div>
   );
 }

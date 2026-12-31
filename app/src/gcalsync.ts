@@ -49,8 +49,8 @@ export async function syncRound(a: {
         if (resolve(local, ge) === 'pull') {
           const f = fromGoogle(ge, cal);
           if (f) {
-            const { title, start, end, allDay, startTime, endTime, location, notes } = f;
-            changes.push({ kind: 'pull', id: local.id, g: { ...local.g!, rev: ge.updated, at: now, link: ge.htmlLink }, patch: { title, start, end, allDay, startTime, endTime, location, notes: notes || local.notes, updated: now } });
+            const { title, start, end, allDay, startTime, endTime, location, notes, remind } = f;
+            changes.push({ kind: 'pull', id: local.id, g: { ...local.g!, rev: ge.updated, at: now, link: ge.htmlLink }, patch: { title, start, end, allDay, startTime, endTime, location, notes: notes || local.notes, ...(ge.reminders ? { remind } : {}), updated: now } });
           }
         }
         continue;

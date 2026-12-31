@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { addDays, dayDiff, weekdayDate } from '../domain/dates';
 import { fromMinutes, toMinutes } from '../domain/calendar';
 import { repeatText } from '../domain/calendar';
+import { REMIND_ALL_DAY, REMIND_TIMED, remindText } from '../domain/reminders';
+import { askToNotify, notifyState } from '../notify';
 import type { CalEvent, Repeat } from '../domain/model';
 import { Icon } from '../components/Icon';
 import { LinkText } from '../components/RichText';
@@ -44,6 +46,7 @@ export function EventSheet({ id }: { id: number | 'new' }) {
           <div><Icon n="calendar" size={16} /><span className="tnum">{when}</span></div>
           <div><Icon n="repeat" size={16} /><span>{e.g?.series ? 'Part of a repeating event in Google Calendar' : repeatText(e, weekdayDate)}</span></div>
           {e.g && <div><Icon n="calendar" size={16} /><span>Google Calendar{calName ? ' · ' + calName : ''}{e.g.series && e.g.link ? <> · <a href={e.g.link} target="_blank" rel="noreferrer">Change the whole series in Google</a></> : ''}</span></div>}
+          {e.remind != null && <div><Icon n="bell" size={16} /><span>{remindText(e.remind, e.allDay)}</span></div>}
           {e.location && <div><Icon n="pin" size={16} /><span><a className="auto-link" href={mapsUrl(e.location)} target="_blank" rel="noreferrer noopener">{e.location}</a></span></div>}
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', borderTop: '1px solid var(--q-rule)', paddingTop: 8 }}>
@@ -77,6 +80,27 @@ export function EventSheet({ id }: { id: number | 'new' }) {
   return <EventForm existing={existing} />;
 }
 
+/** An optional reminder. Choosing one asks the browser for permission to notify, which has to come from a tap. */
+function RemindField({ value, allDay, set }: { value: number | null | undefined; allDay: boolean; set: (v: number | null) => void }) {
+  const { gcfg } = useStore();
+  const [perm, setPerm] = useState(notifyState);
+  const list = allDay ? REMIND_ALL_DAY : REMIND_TIMED;
+  const options = value != null && !list.includes(value) ? [...list, value].sort((a, b) => a - b) : list;
+  return (
+    <div className="field"><label htmlFor="ev-rem">Reminder (optional)</label>
+      <select id="ev-rem" className="input" value={value ?? ''} style={{ minHeight: 44 }}
+        onChange={(ev) => { const v = ev.target.value; set(v === '' ? null : Number(v)); if (v !== '') void askToNotify().then(setPerm); }}>
+        <option value="">None</option>
+        {options.map((m) => <option key={m} value={m}>{remindText(m, allDay)}</option>)}
+      </select>
+      {value != null && <span className="muted" style={{ fontSize: 12 }}>
+        {perm === 'denied' ? 'This browser blocks notifications from Questlog, so it only shows inside the app. ' : ''}
+        {gcfg.on ? 'Google Calendar reminds you too, also when Questlog is closed.' : 'It can only go off while Questlog is open; otherwise you see it when you next open the app. Connect Google Calendar in Settings to be reminded when it is closed.'}
+      </span>}
+    </div>
+  );
+}
+
 function EventForm({ existing }: { existing?: CalEvent }) {
   const { data, ui, setUi, actions } = useStore();
   const [e, setE] = useState<Draft>(() => existing ?? {
@@ -85,6 +109,8 @@ function EventForm({ existing }: { existing?: CalEvent }) {
   });
   const set = (patch: Partial<Draft>) => setE((cur) => {
     const next = { ...cur, ...patch };
+    // "10 minutes before" means nothing on an all-day event, and the other way round.
+    if (patch.allDay !== undefined && patch.allDay !== cur.allDay && cur.remind != null) next.remind = patch.allDay ? REMIND_ALL_DAY[1] : REMIND_TIMED[1];
     // Moving the start time moves the end by the same amount, keeping the length (not the other way round).
     if (patch.startTime && cur.startTime && !cur.allDay && patch.endTime === undefined && next.startTime && next.endTime) {
       const shift = toMinutes(next.startTime) - toMinutes(cur.startTime);
@@ -151,6 +177,7 @@ function EventForm({ existing }: { existing?: CalEvent }) {
       )}
       {existing?.repeat && <p className="muted" style={{ margin: '-6px 0 0', fontSize: 12 }}>Changes apply to every repeat.</p>}
       {existing?.g?.series && <p className="muted" style={{ margin: '-6px 0 0', fontSize: 12 }}>Changes apply to this occurrence only.</p>}
+      <RemindField value={e.remind} allDay={e.allDay} set={(remind) => set({ remind })} />
       <div className="field"><label htmlFor="ev-loc">Location</label><input id="ev-loc" className="input" value={e.location} onChange={(ev) => set({ location: ev.target.value })} placeholder="Add a place" style={{ minHeight: 44 }} /></div>
       {data.companions.length > 0 && (
         <div className="field"><label>Companions</label>
