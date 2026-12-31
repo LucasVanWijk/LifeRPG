@@ -45,7 +45,7 @@ export function simulate(days: number, style: PlayStyle = TYPICAL, seed = 3): Pa
     const now = step * style.visitEvery * PHASE_MS;
     const seen = g.chronicle.length;
     g = advance(g, now).guild;
-    for (const e of g.chronicle.slice(seen)) if (e.k === 'retire') pensions += e.v ?? 0;
+    for (const e of g.chronicle.slice(seen)) if (e.k === 'retire' || e.k === 'eventwon') pensions += e.v ?? 0;
     for (const o of g.outings) if (o.done && !counted.has(o.id)) { counted.add(o.id); outGold += o.result.loot.gold; }
     // Real life, once a day on the first visit after noon.
     if (Math.floor(now / PHASE_MS) % 24 < style.visitEvery) {

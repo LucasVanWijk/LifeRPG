@@ -1,3 +1,5 @@
+import type { Way } from './choices';
+import type { Ctx } from './resolve';
 import type { Vow } from './vows';
 import type { Attr, BuildingId, CharterId, ClassId, ConditionId, LootKind, PotionKind, RaceId, RegionId, Role, Slot, StageKind, Stance, StockKey } from './content';
 
@@ -98,6 +100,8 @@ export interface Adventurer {
   childIds?: string[];
   /** Outings together, by adventurer id. */
   shared: Record<string, number>;
+  /** Who has become a friend or a rival, by adventurer id. */
+  bonds?: Record<string, 'friend' | 'rival'>;
   /** Their gear, lost where they fell until a recovery brings it home. */
   lostGear?: Item[];
   tomb?: boolean;
@@ -136,6 +140,10 @@ export interface Offer {
   xp?: number;
   pay?: Loot;
   tutorial?: boolean;
+  /** A chapter of a campaign's storyline (0–3; 3 is the finale). It never leaves the board. */
+  story?: { camp: string; chapter: number };
+  /** The rival guild is after this one too. */
+  contested?: boolean;
   /** Recovery expeditions: the fallen adventurer they are bringing home. */
   recover?: string;
 }
@@ -143,7 +151,7 @@ export interface Offer {
 export type WoundSource = 'physical' | 'disease' | 'magical';
 export type Severity = 'trivial' | 'minor' | 'major';
 /** A wound heals by `left` phases of rest at the normal pace; recovery bonuses and rest make it go faster. */
-export interface Wound { id: string; source: WoundSource; severity: Severity; text: string; left: number; total: number; treated?: boolean }
+export interface Wound { id: string; source: WoundSource; severity: Severity; text: string; left: number; total: number; treated?: boolean; /** A travelling healer has seen to it. */ tended?: boolean }
 /** A wound as it is handed out at the end of an outing. */
 export interface NewWound { source: WoundSource; severity: Severity; text: string; phases: number }
 
@@ -169,7 +177,10 @@ export interface OutingResult {
   chest: Loot | null;
   loot: Loot;
   members: Record<string, MemberResult>;
+  /** The decisions the party came to: before which stage, what about, what was chosen, and whether you did. */
+  asked?: Asked[];
 }
+export interface Asked { stage: number; sit: string; way: Way; you: boolean; /** Who was hurt, when it is about that. */ who?: string }
 
 export interface Outing {
   id: string;
@@ -189,6 +200,13 @@ export interface Outing {
   potions: Record<string, PotionKind[]>;
   /** Which phase of the day they left in (0–2). */
   phase: number;
+  /** The numbers they left with, kept while they are out so a decision can play the rest again; `slot` is the time per stage. */
+  ctx?: Omit<Ctx, 'offer'>;
+  slot?: number;
+  /** What you decided, by stage. */
+  picks?: Record<number, Way>;
+  /** Wounded members were pushed through the pain, for more pay. */
+  push?: boolean;
   /** Renown it earned, once back. */
   renown?: number;
 }
@@ -196,7 +214,8 @@ export interface Outing {
 export type EntryKind =
   | 'found' | 'hire' | 'leave' | 'back' | 'fell' | 'hurt' | 'scar' | 'retire' | 'level' | 'champion' | 'notice' | 'year'
   | 'built' | 'upgraded' | 'hall' | 'demolish' | 'broke' | 'forged' | 'pair' | 'birth' | 'adult' | 'pass' | 'kin' | 'era' | 'liberated'
-  | 'monument' | 'heirloom' | 'tomb' | 'legend' | 'region' | 'season' | 'vowkept' | 'vowbroken';
+  | 'monument' | 'heirloom' | 'tomb' | 'legend' | 'region' | 'season' | 'vowkept' | 'vowbroken'
+  | 'worse' | 'bond' | 'chapter' | 'storyend' | 'contestwon' | 'contestlost' | 'rivalyear' | 'eventwon' | 'eventover';
 /** A structured chronicle line, rendered as text when shown. */
 export interface Entry { at: GameMs; k: EntryKind; a?: string; o?: string; t?: string; v?: number; b?: string }
 
@@ -226,6 +245,14 @@ export interface Construction { id: string; type: BuildingId; /** The building b
 
 export interface Monument { id: string; camp: string; name: string; seal: string; icon: string; size: 'S' | 'M' | 'L'; date: string; bearer: string | null; at: GameMs }
 export interface Era { n: number; name: string; hero: string | null; from: number; to: number; joined: number; fell: number; retired: number; built: number; quests: number; habits: number }
+
+/** A campaign's storyline: three chapters and a finale, opened by the work done on the campaign. */
+export interface Story { camp: string; name: string; arc: string; seal: string; /** Chapters opened, and chapters finished (0–4). */ open: number; done: number; /** How many of its quests were done when each chapter opened. */ at: number[] }
+/** The other guild in the region. `year` is where both stood when the year began. */
+export interface Rival { name: string; crest: number; renown: number; year: { you: number; them: number }; won: number; lost: number;
+  /** Years you came out ahead, and the last job it took off the board. */
+  years: number; last?: { name: string; day: number } }
+export interface TownEvent { id: string; at: GameMs; end: GameMs; goal: number; state: 'on' | 'won' | 'over'; /** What it paid, once won. */ paid?: string }
 
 export interface Guild {
   name: string;
@@ -271,6 +298,12 @@ export interface Guild {
   /** The last day's visitors, and what they have paid in all. */
   visitors?: import('./visitors').VisitDay;
   visitorTotals?: { people: number; gold: number };
+  /** Storylines of real-life campaigns. */
+  stories?: Story[];
+  rival?: Rival | null;
+  /** This year's town event, or the last one. */
+  event?: TownEvent | null;
+  eventsWon?: number;
   /** Which town layout the save is on (3: one of every building, Housing and Farms included). */
   layout?: number;
   /** Which set of rules the save was last brought up to. */

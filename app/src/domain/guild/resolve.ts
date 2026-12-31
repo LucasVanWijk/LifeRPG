@@ -4,7 +4,7 @@
 import type { CharterId, CondOrUnknown, ConditionId, Role, StageKind, StockKey } from './content';
 import {
   BOLD_XP, BOSS_EXTRA, RENOWN, CLEAR_AT, COND_PENALTY, difficulty, MISSING_ROLE, ODYSSEY_XP, RACES, ROLE_WEIGHT, SIZE_BONUS, STAGE_GOLD, STAGE_HERBS,
-  STAGE_MATERIALS, STANCES, STOCK_KEYS, STRAIN_AT, xpFor, CLASS_COUNTERS, RACE_COUNTERS, MAJOR, EASE, SOLO_FIT, SOLO_FIT_BONUS,
+  STAGE_MATERIALS, STANCES, STOCK_KEYS, STRAIN_AT, xpFor, CLASS_COUNTERS, RACE_COUNTERS, MAJOR, EASE, FRIEND_BONUS, RIVAL_PENALTY, SOLO_FIT, SOLO_FIT_BONUS,
 } from './content';
 import type { Stance } from './content';
 import { rating, role, rolesOf } from './adventurer';
@@ -12,9 +12,11 @@ import type { TraitFx } from './traits';
 import { KIND_KEY } from './traits';
 import { fxFor } from './vows';
 import { dropGrade, itemInjuryCut, makeDraft } from './gear';
+import type { Effect, Way } from './choices';
+import { choiceStages, defaultWay, situationAt } from './choices';
 import type { Rng } from './rng';
 import { rng } from './rng';
-import type { Adventurer, Loot, MemberResult, NewWound, Offer, Outcome, OutingResult, StageResult } from './types';
+import type { Adventurer, Asked, Loot, Severity, MemberResult, NewWound, Offer, Outcome, OutingResult, StageResult } from './types';
 import {
   FATIGUE_GAIN, fatigueFactor, healerDowngrade, keepWorst, makeWound, rollSeverity, rollSource, STAMINA_COST, staminaCap, staminaFactor, woundDist, woundFactor,
 } from './wounds';
@@ -31,6 +33,8 @@ export interface Member {
   injuryMult: number; xpMult: number;
   /** A ward or a halfling's luck: major wounds are rarer. */
   soften: boolean; elf: boolean; counters: ConditionId[]; partner: string | null;
+  /** Who they work well with, and who they can't stand. */
+  friends?: string[]; rivals?: string[];
 }
 export interface Ctx {
   offer: Offer; stance: Stance; charter: CharterId; members: Member[];
@@ -85,6 +89,8 @@ function memberRating(ctx: Ctx, m: Member, kind: Exclude<StageKind, 'rest'>, n: 
 /** A major expedition or an odyssey: played by the rules for groups. */
 export const isGroup = (o: Pick<Offer, 'scale' | 'major'>) => o.scale === 'odyssey' || !!o.major;
 
+const pairIn = (ctx: Ctx, k: 'friends' | 'rivals') => ctx.members.some((m) => m[k]?.some((id) => ctx.members.some((x) => x.id === id)));
+
 /** What the party brings to a check of this kind. */
 export function partyScore(ctx: Ctx, s: State, kind: Exclude<StageKind, 'rest'>): number {
   const idx = everyone(s);
@@ -97,6 +103,8 @@ export function partyScore(ctx: Ctx, s: State, kind: Exclude<StageKind, 'rest'>)
   else if (miss && !idx.some((i) => ctx.members[i].roles.includes(miss.role))) score -= miss.penalty;
   if ((kind === 'hazard' || kind === 'trap') && idx.some((i) => ctx.members[i].elf)) score += 1;
   if (idx.some((i) => ctx.members[i].partner && idx.some((j) => ctx.members[j].id === ctx.members[i].partner))) score += 1;
+  if (pairIn(ctx, 'friends')) score += FRIEND_BONUS;
+  if (pairIn(ctx, 'rivals')) score -= RIVAL_PENALTY;
   score -= COND_PENALTY * uncountered(ctx, s);
   if (kind === 'endurance') score -= avg(s.fatigue) / 30 + (100 - avg(s.stamina)) / 40;
   return score;
@@ -118,14 +126,14 @@ function margin(ctx: Ctx, s: State, kind: StageKind): number {
 }
 
 /** One member's chances of no wound, or a trivial, minor or major one, at a stage. Healers in the party soften them. */
-function wounds(ctx: Ctx, s: State, i: number, outcome: Outcome, kind: StageKind): WoundDist {
+function wounds(ctx: Ctx, s: State, i: number, outcome: Outcome, kind: StageKind, extra = 1): WoundDist {
   const m = ctx.members[i];
   if (kind === 'rest' || ctx.offer.tutorial) return { none: 1, trivial: 0, minor: 0, major: 0 };
   const healers = ctx.members.filter((x) => x.roles.includes('healer')).map((x) => x.rating);
   const charter = ctx.charter === 'hospitaller' ? 0.8 : 1;
   // Higher tiers hurt more, and a trait that used to make death likelier now makes wounds worse.
   const tier = ctx.offer.scale === 'odd' ? 0.7 : 0.7 + 0.1 * ctx.offer.tier;
-  const mult = m.injuryMult * Math.max(0.2, 1 + m.fx.i + m.fx.d) * ctx.injuryMult * STANCES[ctx.stance].injury * charter * tier;
+  const mult = m.injuryMult * Math.max(0.2, 1 + m.fx.i + m.fx.d) * ctx.injuryMult * STANCES[ctx.stance].injury * charter * tier * extra;
   return woundDist({ outcome, kind, mult, fatigue: s.fatigue[i], stamina: s.stamina[i], downgrade: healerDowngrade(healers), soften: m.soften, odd: ctx.offer.scale === 'odd' });
 }
 
@@ -212,21 +220,72 @@ export function outingRenown(offer: Pick<Offer, 'scale' | 'tier' | 'stages' | 'm
   return Math.max(1, Math.round((worth * RENOWN.share * passed) / checks)) + (flawless ? Math.round(worth * RENOWN.flawless) : 0);
 }
 
+/** A stage's loot after a choice about it: less loot also means fewer finds. */
+function scaled(l: Loot, k: number, r: Rng): Loot {
+  if (k === 1) return l;
+  const out = addLoot(emptyLoot(), { ...l, items: undefined }, k);
+  if (l.items?.length && (k >= 1 || r.chance(k))) out.items = l.items;
+  return out;
+}
+
 // ── Rolling the real outcome ─────────────────────────────────
 
-export function resolve(ctx: Ctx, r: Rng): OutingResult {
+const LIGHTER: Record<Severity, Severity | null> = { major: 'minor', minor: 'trivial', trivial: null };
+export type Picks = Record<number, Way>;
+
+/** Stamina a choice costs or gives back. */
+const shift = (ctx: Ctx, s: State, e: Effect) => { if (e.stamina) s.stamina = s.stamina.map((x, i) => Math.max(0, Math.min(Math.max(ctx.members[i].cap, x), x + e.stamina!))); };
+
+/** Plays the outing. `picks` are your decisions by stage; where there is none the party does what suits its stance. */
+export const resolve = (ctx: Ctx, r: Rng, picks: Picks = {}): OutingResult => play(ctx, r, picks) as OutingResult;
+
+/** The chances of Clear, Strain and Fail at the decision before `stage`, for each way of going about it. */
+export function wayChances(ctx: Ctx, r: Rng, picks: Picks, stage: number): Partial<Record<Way, [number, number, number]>> {
+  const at = play(ctx, r, picks, stage);
+  if (!('fails' in at)) return {};
+  const out: Partial<Record<Way, [number, number, number]>> = {};
+  for (const o of at.sit.options) {
+    if (o.effect.home) continue;
+    const s = copy(at);
+    shift(ctx, s, o.effect);
+    out[o.id] = outcomeChances(margin(ctx, s, ctx.offer.stages[stage].kind) + (o.effect.margin ?? 0));
+  }
+  return out;
+}
+
+/** With `stopAt`, stops at that decision and gives the party's state there. */
+function play(ctx: Ctx, r: Rng, picks: Picks, stopAt = -1): OutingResult | (State & { sit: ReturnType<typeof situationAt> }) {
   const s = start(ctx);
+  const slots = choiceStages(ctx.offer), asked: Asked[] = [];
+  let k = -1;
   const stages: StageResult[] = [];
   const outcomes: Outcome[] = [];
   const got: Record<string, NewWound[]> = {};
   let loot: Loot = emptyLoot(), chest: Loot | null = null;
   for (const plan of ctx.offer.stages) {
-    const [pc, ps] = outcomeChances(margin(ctx, s, plan.kind));
+    k++;
+    let e: Effect = {};
+    if (slots.includes(k)) {
+      const hurt = (stages[k - 1].hurt ?? []).filter((h) => h.severity !== 'trivial');
+      const sit = situationAt(ctx.offer, k, hurt.length > 0);
+      if (k === stopAt) return { ...s, sit };
+      const way = picks[k] ?? defaultWay(sit, ctx.stance);
+      asked.push({ stage: k, sit: sit.id, way, you: picks[k] !== undefined, ...(hurt.length ? { who: hurt[0].id } : {}) });
+      e = sit.options.find((o) => o.id === way)!.effect;
+      if (e.home) break;
+      if (e.mend) for (const h of stages[k - 1].hurt ?? []) {
+        // The last wound they took is the fresh one.
+        const mine = got[h.id], old = mine.pop()!, sev = LIGHTER[old.severity];
+        if (sev) mine.push(makeWound(r, old.source, sev));
+      }
+      shift(ctx, s, e);
+    }
+    const [pc, ps] = outcomeChances(margin(ctx, s, plan.kind) + (e.margin ?? 0));
     const u = r.next();
     const outcome: Outcome = plan.kind === 'rest' ? 'clear' : u < pc ? 'clear' : u < pc + ps ? 'strain' : 'fail';
-    const res: StageResult = { outcome, injured: [], hurt: [], loot: stageLoot(ctx, plan.kind, outcome, r) };
+    const res: StageResult = { outcome, injured: [], hurt: [], loot: scaled(stageLoot(ctx, plan.kind, outcome, r), e.loot ?? 1, r) };
     for (const i of everyone(s)) {
-      const sev = rollSeverity(wounds(ctx, s, i, outcome, plan.kind), r.next());
+      const sev = rollSeverity(wounds(ctx, s, i, outcome, plan.kind, e.injury), r.next());
       if (!sev) continue;
       const source = rollSource(r, plan.kind);
       const id = ctx.members[i].id;
@@ -246,7 +305,7 @@ export function resolve(ctx: Ctx, r: Rng): OutingResult {
   ctx.members.forEach((m, i) => {
     members[m.id] = { stamina: Math.round(s.stamina[i]), fatigue: Math.round(s.fatigue[i] * 10) / 10, died: false, xp: Math.round(xp * m.xpMult), wounds: keepWorst(got[m.id] ?? []) };
   });
-  return { stages, turnedBack: stages.length < ctx.offer.stages.length, chest, loot: roundLoot(loot), members };
+  return { stages, turnedBack: stages.length < ctx.offer.stages.length, chest, loot: roundLoot(loot), members, ...(asked.length ? { asked } : {}) };
 }
 
 // ── Odds ─────────────────────────────────────────────────────
@@ -326,20 +385,28 @@ function exact(ctx: Ctx): Odds {
   const leaves: { p: number; gold: number }[] = [];
 
   // Wounds don't change how the rest of the outing goes, so each member's chance of none, or of no major one, just multiplies along the way.
-  const walk = (k: number, s: State, p: number, notHurt: number[], notMajor: number[], loot: Loot, outcomes: Outcome[]) => {
+  // The exception is the decision after somebody was hurt, so there the walk splits on whether anybody was.
+  // `none` is the chance that nobody at all has a major wound, which the split makes more than the members' own chances multiplied.
+  const slots = choiceStages(ctx.offer);
+  const walk = (k: number, s0: State, p: number, notHurt: number[], notMajor: number[], none: number, loot: Loot, outcomes: Outcome[], hurt = false) => {
     if (p < PRUNE) return;
-    const done = k >= ctx.offer.stages.length || (k > 0 && over(ctx, s));
+    let s = s0, e: Effect = {};
+    let done = k >= ctx.offer.stages.length || (k > 0 && over(ctx, s));
+    if (!done && slots.includes(k)) {
+      const sit = situationAt(ctx.offer, k, hurt);
+      e = sit.options.find((o) => o.id === defaultWay(sit, ctx.stance))!.effect;
+      if (e.home) done = true;
+      else { s = copy(s); shift(ctx, s, e); }
+    }
     if (done) {
       if (outcomes.every((o) => o !== 'fail') && k === ctx.offer.stages.length) out.full += p;
       if (k < ctx.offer.stages.length) out.turnBack += p;
       out.loot = addLoot(out.loot, loot, p);
       const xp = outingXp(ctx, outcomes);
-      let none = 1;
       for (let i = 0; i < n; i++) {
         const id = ctx.members[i].id;
         out.injury[id] += p * (1 - notHurt[i]);
         out.major[id] += p * (1 - notMajor[i]);
-        none *= notMajor[i];
       }
       out.anyMajor += p * (1 - none);
       out.xp += p * xp;
@@ -348,22 +415,28 @@ function exact(ctx: Ctx): Odds {
       return;
     }
     const plan = ctx.offer.stages[k];
-    const chances = plan.kind === 'rest' ? [1, 0, 0] : outcomeChances(margin(ctx, s, plan.kind));
+    const chances = plan.kind === 'rest' ? [1, 0, 0] : outcomeChances(margin(ctx, s, plan.kind) + (e.margin ?? 0));
     (['clear', 'strain', 'fail'] as Outcome[]).forEach((outcome, oi) => {
       const po = chances[oi];
       if (po <= 0) return;
-      const base = addLoot(loot, stageLoot(ctx, plan.kind, outcome));
+      const base = addLoot(loot, stageLoot(ctx, plan.kind, outcome), e.loot ?? 1);
       const cc = chestChance(ctx, plan.kind, outcome);
       const withChest = cc ? addLoot(base, chestLoot(ctx), cc) : base;
-      const nh = [...notHurt], nm = [...notMajor];
-      for (const i of everyone(s)) { const d = wounds(ctx, s, i, outcome, plan.kind); nh[i] *= d.none; nm[i] *= 1 - d.major; }
+      const ds = everyone(s).map((i) => wounds(ctx, s, i, outcome, plan.kind, e.injury));
+      const light = ds.map((d) => d.none + d.trivial), allLight = light.reduce((x, y) => x * y, 1), noMajor = ds.reduce((x, d) => x * (1 - d.major), 1);
       const s2 = copy(s);
       afterStage(ctx, s2, plan.kind, outcome);
-      walk(k + 1, s2, p * po, nh, nm, withChest, [...outcomes, outcome]);
+      const next = [...outcomes, outcome];
+      if (!slots.includes(k + 1)) { walk(k + 1, s2, p * po, notHurt.map((x, i) => x * ds[i].none), notMajor.map((x, i) => x * (1 - ds[i].major)), none * noMajor, withChest, next); return; }
+      if (allLight > 0) walk(k + 1, s2, p * po * allLight, notHurt.map((x, i) => (x * ds[i].none) / light[i]), notMajor, none, withChest, next, false);
+      const some = 1 - allLight;
+      if (some > 1e-12) walk(k + 1, s2, p * po * some,
+        notHurt.map((x, i) => (x * ds[i].none * (1 - (light[i] ? allLight / light[i] : 0))) / some),
+        notMajor.map((x, i) => (x * (1 - ds[i].major - allLight)) / some), (none * (noMajor - allLight)) / some, withChest, next, true);
     });
   };
 
-  walk(0, start(ctx), 1, ctx.members.map(() => 1), ctx.members.map(() => 1), emptyLoot(), []);
+  walk(0, start(ctx), 1, ctx.members.map(() => 1), ctx.members.map(() => 1), 1, emptyLoot(), []);
   leaves.sort((a, b) => a.gold - b.gold);
   const pct = (q: number) => { let acc = 0; for (const l of leaves) { acc += l.p; if (acc >= q) return l.gold; } return leaves.length ? leaves[leaves.length - 1].gold : 0; };
   out.goldLow = Math.round(pct(0.1));

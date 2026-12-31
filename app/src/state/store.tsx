@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { addDays, dayDiff, shortDate, todayISO } from '../domain/dates';
 import { linkedQuests, prepQuest } from '../domain/quests';
 import type { LevelUp, Outcome, Toast } from '../domain/logic';
-import { adjustAmount, completeQuest, countToday, deleteCampaign, deleteQuest, patchQuest, setStatus, settleCampaigns, toggleHabit, undoQuest } from '../domain/logic';
+import { adjustAmount, completeQuest, countToday, deleteCampaign, deleteQuest, patchQuest, setStatus, settleCampaigns, settleStories, toggleHabit, undoQuest } from '../domain/logic';
 import { migrate } from '../domain/migrate';
 import { mergeData, stamp } from '../domain/merge';
 import type { Shared } from '../domain/share';
@@ -21,6 +21,7 @@ import type { CalEvent, Campaign, Data, Habit, QuadKey, Quest, Status, Tombstone
 import { emptyData, QM } from '../domain/model';
 import type { BuildingId, ClassId, PotionKind, Slot, Stance } from '../domain/guild/content';
 import { AWAY_SUMMARY_MS } from '../domain/guild/content';
+import type { Way } from '../domain/guild/choices';
 import * as G from '../domain/guild/engine';
 import type { Duty, Entry, Guild } from '../domain/guild/types';
 
@@ -280,7 +281,7 @@ function useStoreValue() {
   const dataRef = useRef(data);
   dataRef.current = data;
   /** Saves an edit: changed items get their update times, deleted ones a tombstone. */
-  const commit = useCallback((d: Data) => { const n = stamp(dataRef.current, d, Date.now()); dataRef.current = n; setData(n); }, []);
+  const commit = useCallback((d: Data) => { const n = stamp(dataRef.current, settleStories(d), Date.now()); dataRef.current = n; setData(n); }, []);
   /** Puts data in as it is, without stamping (a restore, or a copy merged from another device). */
   const commitRaw = useCallback((d: Data) => { dataRef.current = d; setData(d); }, []);
   const apply = useCallback((o: Outcome | null) => {
@@ -747,6 +748,8 @@ function useStoreValue() {
       hire(id: string) { guildDo((g) => G.hire(g, id), (g) => showToast('Welcome to the guild', g.adventurers.at(-1)!.first + ' signs the roster')); },
       retire(id: string) { guildDo((g) => G.retireNow(g, id), (g) => { setUi({ advSheet: null }); showToast('Retired', G.byId(g, id)!.first + ' joins the retirees'); }); },
       treat(advId: string, woundId: string) { guildDo((g) => G.treat(g, advId, woundId), () => showToast('Treated', 'The wound will heal faster')); },
+      tend(advId: string, woundId: string) { guildDo((g) => G.tend(g, advId, woundId), () => showToast('Seen to', 'Half the healing time is gone')); },
+      decide(id: string, stage: number, way: Way) { guildDo((g) => G.decide(g, id, stage, way), () => showToast('Word sent', 'They will do as you say')); },
       release(id: string) { guildDo((g) => G.release(g, id), () => setUi({ advSheet: null })); },
       setChampion(id: string) {
         let levels = 0;
@@ -758,8 +761,8 @@ function useStoreValue() {
       },
       setDuty(id: string, duty: Duty) { const cur = d(); if (cur.guild) commit({ ...cur, guild: G.setDuty(cur.guild, id, duty) }); },
       postNotice(cls: ClassId) { guildDo((g) => G.postNotice(g, cls), () => showToast('Notice posted', 'Someone will answer it at the next tavern day')); },
-      send(offerId: string, party: string[], stance: Stance) {
-        return guildDo((g) => G.send(g, offerId, party, stance), () => { setUi({ offerSheet: null }); showToast('They set out', 'Check the Roster to follow them'); });
+      send(offerId: string, party: string[], stance: Stance, push = false) {
+        return guildDo((g) => G.send(g, offerId, party, stance, push), () => { setUi({ offerSheet: null }); showToast('They set out', 'Check the Roster to follow them'); });
       },
       // Town
       build(type: BuildingId) { guildDo((g) => G.build(g, type), () => { setUi({ buildSheet: null }); showToast('Work begins', 'A crew has started on it'); }); },

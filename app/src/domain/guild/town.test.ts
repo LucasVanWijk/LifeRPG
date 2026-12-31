@@ -426,7 +426,7 @@ describe('what lasts', () => {
   it('multiplies real-life gold by the Guild Hall level', () => {
     let g = fresh();
     g.buildings = g.buildings.map((b) => (b.type === 'hall' ? { ...b, level: 10 } : b));
-    expect(payReal(g, { ...pay, monument: undefined, gold: 100 }).entry.guild + payReal(g, { ...pay, monument: undefined, gold: 100 }).entry.purse).toBe(235);
+    expect(payReal(g, { ...pay, monument: undefined, gold: 100 }).entry.guild + payReal(g, { ...pay, monument: undefined, gold: 100 }).entry.purse).toBe(325);
   });
 
   it('computes records', () => {

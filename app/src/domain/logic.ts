@@ -2,6 +2,8 @@ import { addDays, nextAnnual, parseDay } from './dates';
 import type { Data, Every, Habit, Quest, Status } from './model';
 import { campSize, habitReward, reward, streakText } from './model';
 import type { Pay } from './guild/engine';
+import type { CampState } from './guild/stories';
+import { syncStories } from './guild/stories';
 import { awardStreak, payReal, refund } from './guild/engine';
 import { ATTR_NAME, QUAD_ATTR } from './guild/content';
 import { datedLines } from './notes';
@@ -100,6 +102,18 @@ export function setStatus(data: Data, id: number, status: Status, today: string)
 
 export const deleteQuest = (data: Data, id: number, today: string) =>
   settleCampaigns({ ...data, quests: data.quests.filter((q) => q.id !== id) }, today);
+
+/** Opens and closes the chapters of campaigns that tell a story, after anything that changed their quests. */
+export function settleStories(data: Data): Data {
+  if (!data.guild) return data;
+  const camps: CampState[] = Object.entries(data.camps).filter(([, c]) => c.story).map(([camp, c]) => {
+    const qs = data.quests.filter((q) => q.campaign === camp);
+    return { camp, name: c.name, seal: c.seal, done: qs.filter((q) => q.status === 'done').length, total: qs.length, complete: !!c.completedOn };
+  });
+  if (!camps.length && !data.guild.stories?.length) return data;
+  const guild = syncStories(data.guild, camps);
+  return guild === data.guild ? data : { ...data, guild };
+}
 
 /** Quests of a deleted campaign stay on the board without one. */
 export function deleteCampaign(data: Data, key: string): Data {

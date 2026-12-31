@@ -146,6 +146,23 @@ export const SOLO_FIT: Record<Exclude<StageKind, 'rest'>, Role[]> = {
   combat: ['tank', 'dps'], boss: ['tank', 'dps'], hazard: ['scout', 'healer'], trap: ['scout'], endurance: ['tank', 'healer'],
 };
 export const SOLO_FIT_BONUS = 1;
+/** Bonds: after this many outings together two people are friends or rivals; after more, rivals make their peace. */
+export const BOND = { shared: 3, peace: 8, friends: 0.45, rivals: 0.3 };
+/** On every check with two friends, or two rivals, in the party; and extra XP for someone out without their rival. */
+export const FRIEND_BONUS = 1;
+export const RIVAL_PENALTY = 1;
+export const RIVAL_XP = 1.1;
+/** Pushing the wounded: more loot and XP, and each minor wound they carry may turn into a major one. */
+/** A travelling healer halves what is left of any wound, once: a fee, and more for each day it had to go. */
+export const HEALER = { base: 6, perDay: 2.5, left: 0.5 };
+/** The rival guild: how often it takes a job that is leaving, what it makes of one, how its years compare with yours, how fast it makes up ground, and what beating it is worth. */
+export const RIVAL = {
+  names: ['The Brass Ravens', 'The Merry Dozen', 'The Black Lantern', 'The Thornwood Few'],
+  takes: 0.5, share: 0.6, start: 0.9, form: [0.8, 1.15] as [number, number], catchUp: 0.2, slack: 5, prize: 1.5, contested: 0.3,
+};
+/** The town's yearly event: when it starts (day of the year), how long it runs, what counts for how much, how big the goal can be and what it pays per Hall level. */
+export const EVENT = { day: 16, days: 32, quest: 2, habit: 1, campaign: 5, goal: [6, 40] as [number, number], reach: 0.85, gold: 30, renown: 6, stock: 0.3, xp: 25 };
+export const PUSH = { loot: 1.25, xp: 1.25, worse: 0.3 };
 export const ROLE_WEIGHT: Record<Exclude<StageKind, 'rest'>, Record<Role, number>> = {
   combat: { tank: 1.2, dps: 1.2, healer: 0.6, scout: 0.6 },
   boss: { tank: 1.2, dps: 1.3, healer: 0.7, scout: 0.5 },
@@ -390,12 +407,12 @@ export const HALL_STEPS: (HallStep | null)[] = [null, null,
   { gold: 150, wood: 80, stone: 40, iron: 0, renown: 20, phases: 12 },
   { gold: 700, wood: 200, stone: 150, iron: 20, renown: 120, phases: 36 },
   { gold: 1500, wood: 450, stone: 350, iron: 80, renown: 360, phases: 60 },
-  { gold: 4200, wood: 700, stone: 650, iron: 150, renown: 800, phases: 96 },
-  { gold: 5000, wood: 1250, stone: 1150, iron: 250, renown: 1500, phases: 140 },
-  { gold: 10000, wood: 1700, stone: 1600, iron: 400, renown: 2800, phases: 190 },
-  { gold: 15000, wood: 2500, stone: 2400, iron: 600, renown: 4200, phases: 250 },
-  { gold: 19500, wood: 3500, stone: 3400, iron: 900, renown: 5800, phases: 320 },
-  { gold: 25000, wood: 4800, stone: 4800, iron: 1400, renown: 8000, phases: 380 },
+  { gold: 5000, wood: 700, stone: 650, iron: 150, renown: 800, phases: 96 },
+  { gold: 7200, wood: 1250, stone: 1150, iron: 250, renown: 1500, phases: 140 },
+  { gold: 12500, wood: 1700, stone: 1600, iron: 400, renown: 2800, phases: 190 },
+  { gold: 18000, wood: 2500, stone: 2400, iron: 600, renown: 4200, phases: 250 },
+  { gold: 23000, wood: 3500, stone: 3400, iron: 900, renown: 5800, phases: 320 },
+  { gold: 29000, wood: 4800, stone: 4800, iron: 1400, renown: 8000, phases: 380 },
 ];
 export const RANKS = ['Copper', 'Copper', 'Bronze', 'Bronze', 'Iron', 'Iron', 'Silver', 'Silver', 'Gold', 'Adamant'];
 export const hallRank = (level: number) => RANKS[level - 1];
@@ -405,8 +422,8 @@ export const maxTierFor = (hall: number) => TIER_HALL.filter((h) => h <= hall).l
 export const crewsFor = (hall: number) => 1 + (hall >= 3 ? 1 : 0) + (hall >= 6 ? 1 : 0) + (hall >= 9 ? 1 : 0);
 /** Expeditions and odysseys out at once. */
 export const maxOutFor = (hall: number, outposts: number) => 1 + Math.floor(hall / 2) + outposts;
-/** Gold from real life grows with the Hall: ×1.0 at level 1, ×2.35 at level 10. */
-export const realGoldMult = (hall: number) => 1 + 0.15 * (hall - 1);
+/** Gold from real life grows with the Hall: ×1.0 at level 1, ×3.25 at level 10. */
+export const realGoldMult = (hall: number) => 1 + 0.25 * (hall - 1);
 /** Everything that brings in food or materials. A guild starts with level 1 of each. */
 export const RESOURCE_BUILDINGS: BuildingId[] = ['farm', 'fishery', 'forestry', 'quarry', 'mine', 'herbs'];
 /** What a new guild starts with besides the Hall. Every other building starts at level 0. */

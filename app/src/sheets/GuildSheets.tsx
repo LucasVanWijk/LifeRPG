@@ -1,18 +1,21 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { CharterId, Slot, Stance } from '../domain/guild/content';
 import {
-  ATTR_NAME, ATTRS, BUILDINGS, CHARTERS, CLASSES, CONDITIONS, DAYS_PER_YEAR, GRADES, GUILD_NAMES, OFFER_KIND, PRACTICE_PER_POINT, RACES, REGIONS, ROLE_NAME, SLOT_NAME, SLOTS, STAGE_ICON,
+  ATTR_NAME, ATTRS, BUILDINGS, CHARTERS, CLASSES, CONDITIONS, DAYS_PER_YEAR, GRADES, GUILD_NAMES, OFFER_KIND, PRACTICE_PER_POINT, PUSH, RIVAL_XP, RACES, REGIONS, ROLE_NAME, SLOT_NAME, SLOTS, STAGE_ICON,
   STAGE_NAME, STANCES, STOCK_NAME, TOWN_NAMES, xpToNext, MAX_LEVEL,
 } from '../domain/guild/content';
 import { ageYears, canGoOut, fullName, phaseAt, rating, ratingShown, realDuration, rolesOf, shortClock, yearsLeft } from '../domain/guild/adventurer';
 import { TRAIT } from '../domain/guild/traits';
 import { CONVICTION, VOW_REWARD_TEXT, vowText } from '../domain/guild/vows';
-import { byId, ctxFor, departure, starters, recoveryMult, sendProblem, treatCost, treatProblem } from '../domain/guild/engine';
+import { byId, canPush, ctxFor, departure, expectedBack, tendCost, tendProblem, starters, recoveryMult, sendProblem, treatCost, treatProblem } from '../domain/guild/engine';
 import { conditionFactor, fatigueFloor, SEVERITY_NAME, SOURCE_NAME, staminaCap, worst } from '../domain/guild/wounds';
 import { oddsRange } from '../domain/guild/resolve';
 import { hash } from '../domain/guild/rng';
 import { entryText, lowerFirst, names, partyNames, stageLines } from '../domain/guild/text';
 import type { Adventurer, Duty, Entry, Guild, Item, Loot } from '../domain/guild/types';
+import { withBond } from '../domain/guild/bonds';
+import { arcOf, chapterText, CHAPTERS } from '../domain/guild/stories';
+import { AskedLine, DecisionPanel } from '../components/guildLive';
 import { Crest } from '../components/Crest';
 import { Icon } from '../components/Icon';
 import { CloseBtn, Empty, Seg, Sheet } from '../components/common';
@@ -197,7 +200,12 @@ export function AdventurerSheet({ id }: { id: string }) {
                 return (
                   <div key={w.id} className="panel" style={{ padding: '8px 10px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
                     <span className="pill" style={{ color: w.severity === 'major' ? 'var(--q-wax)' : 'var(--color-accent-800)' }}>{SEVERITY_NAME[w.severity]}</span>
-                    <span style={{ flex: 1, minWidth: 0, fontSize: 14 }}>{w.text}<span className="muted" style={{ fontSize: 12 }}> · {SOURCE_NAME[w.source].toLowerCase()} · about {Math.max(1, Math.ceil(w.left / recoveryMult(g, w.source) / 3))} {Math.ceil(w.left / recoveryMult(g, w.source) / 3) === 1 ? 'day' : 'days'} to heal{w.treated ? ' · treated' : ''}</span></span>
+                    <span style={{ flex: '1 1 170px', minWidth: 0, fontSize: 14 }}>{w.text}<span className="muted" style={{ fontSize: 12 }}> · {SOURCE_NAME[w.source].toLowerCase()} · about {Math.max(1, Math.ceil(w.left / recoveryMult(g, w.source) / 3))} {Math.ceil(w.left / recoveryMult(g, w.source) / 3) === 1 ? 'day' : 'days'} to heal{w.treated ? ' · treated' : ''}</span></span>
+                    {w.severity !== 'trivial' && !w.tended && (
+                      <button className="btn btn-secondary" disabled={!!tendProblem(g, a, w)} title={tendProblem(g, a, w) ?? 'Halves the time it still needs'} onClick={() => actions.tend(a.id, w.id)} style={{ minHeight: 34, fontSize: 13 }}>
+                        Healer · {tendCost(w)}g
+                      </button>
+                    )}
                     {w.severity === 'major' && !w.treated && (
                       <button className="btn btn-secondary" disabled={!!problem} title={problem ?? undefined} onClick={() => actions.treat(a.id, w.id)} style={{ minHeight: 34, fontSize: 13 }}>
                         Treat · {treatCost(g, w)}g
@@ -206,6 +214,7 @@ export function AdventurerSheet({ id }: { id: string }) {
                   </div>
                 );
               })}
+              {a.wounds.some((w) => w.severity !== 'trivial') && <span className="muted" style={{ fontSize: 12 }}>A travelling healer halves the time a wound still needs, once. The longer it has to go, the more they ask.</span>}
               {a.wounds.some((w) => w.severity === 'major') && <span className="muted" style={{ fontSize: 12 }}>Major wounds heal slowly and can leave a scar. The Infirmary treats physical wounds and disease, the Temple magical ones: treatment halves the time and makes a scar much less likely. Healers, rest, good housing and a lively tavern all speed recovery; away from home, wounds heal at a third of the pace.</span>}
             </div>
           )}
@@ -238,6 +247,10 @@ export function AdventurerSheet({ id }: { id: string }) {
           {kids.length > 0 && <>{kids.length === 1 ? 'Child' : 'Children'}: {names(kids.map((x) => x.first))}.</>}
         </p>
       )}
+      {(['friend', 'rival'] as const).map((k) => {
+        const list = withBond(a, k).map((x) => byId(g, x)).filter((x): x is Adventurer => !!x && x.state !== 'left');
+        return list.length > 0 && <p key={k} style={{ margin: 0, fontSize: 14 }}><strong>{k === 'friend' ? 'Friends' : 'Rivals'}:</strong> {names(list.map((x) => x.first))}. <span className="muted" style={{ fontSize: 12 }}>{k === 'friend' ? 'Together they do a little better on every check.' : 'Together they do a little worse; out without them, ' + a.first + ' earns ' + Math.round((RIVAL_XP - 1) * 100) + '% more XP.'}</span></p>;
+      })}
       {a.state === 'retired' && (
         <p className="muted" style={{ margin: 0, fontSize: 13 }}>
           {a.staffAt ? 'Works at the ' + (post ? BUILDINGS[post.type].name : 'town') + '. ' : 'Posts to a building are made from the Town tab. '}
@@ -292,12 +305,14 @@ export function SendSheet({ id }: { id: string }) {
   const avail = g.adventurers.filter((a) => (a.state === 'active' || (a.state === 'retired' && offer?.scale !== 'odd' && !a.recalled)) && !a.awayOn);
   const [party, setParty] = useState<string[]>(() => (offer ? avail.filter((a) => a.state === 'active' && canGoOut(a, phase)).sort((x, y) => rating(y) * conditionFactor(y) - rating(x) * conditionFactor(x)).slice(0, offer.minParty).map((a) => a.id) : []));
   const [stance, setStance] = useState<Stance>('steady');
+  const [wantPush, setPush] = useState(false);
+  const hurtParty = !!offer && canPush(g, offer, party), push = wantPush && hurtParty;
   const problem = offer ? sendProblem(g, offer, party) : 'Gone';
   const calc = useMemo(() => {
     if (!offer || !party.length || !party.every((x) => byId(g, x))) return null;
-    const { ctx, hidden } = ctxFor(g, offer, party, stance);
+    const { ctx, hidden } = ctxFor(g, offer, party, stance, push);
     return { ctx, hidden, ...oddsRange(ctx, hidden) };
-  }, [g, offer, party, stance]);
+  }, [g, offer, party, stance, push]);
   if (!offer) return null;
   const o = calc ? (calc.hidden ? calc.hi : calc.lo) : null;
   const lo = calc?.lo;
@@ -305,6 +320,8 @@ export function SendSheet({ id }: { id: string }) {
   const rangePct = (a: number, b: number) => (calc && calc.hidden && Math.abs(a - b) >= 0.0005 ? pct(Math.min(a, b)) + '–' + pct(Math.max(a, b)) : pct(Math.max(a, b)));
   const dep = departure(g, offer);
   const members = calc?.ctx.members ?? [];
+  const pair = (k: 'friends' | 'rivals') => members.flatMap((m) => (m[k] ?? []).filter((x) => x > m.id).map((x) => names([byId(g, m.id)!.first, byId(g, x)!.first])));
+  const friends = pair('friends'), rivals = pair('rivals');
   const countered = (c: string) => members.some((m) => m.counters.includes(c as never));
   return (
     <Sheet onClose={close} label={offer.name}>
@@ -312,6 +329,8 @@ export function SendSheet({ id }: { id: string }) {
         <span className="seal" style={{ width: 40, height: 40, flex: 'none' }}><Icon n={offer.scale === 'odd' ? 'scroll' : offer.scale === 'odyssey' ? 'compass' : OFFER_KIND[offer.kind].icon} size={18} /></span>
       </Head>
       <OfferMeta o={offer} g={g} />
+      {offer.story && <p style={{ margin: 0, fontSize: 15, fontStyle: 'italic' }}>{chapterText(g, offer)}</p>}
+      {offer.contested && g.rival && <p style={{ margin: 0, fontSize: 13 }}>{g.rival.name} are after this one as well. See it through and it earns half as much renown again. Turn back or let it go, and they take it.</p>}
       {offer.scale !== 'odd' && <p className="muted" style={{ margin: 0, fontSize: 13 }}>{REGIONS[offer.region].blurb} Setting out {dep.fx.name === 'Noon' ? 'at noon' : 'in the ' + dep.fx.name.toLowerCase()}: {lowerFirst(dep.fx.text)}{g.regions[offer.region].liberated ? ' This region is free, so trips here are shorter and richer.' : ''}</p>}
       {offer.scale !== 'odd' && (
         <ol className="battle-log" style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
@@ -355,6 +374,19 @@ export function SendSheet({ id }: { id: string }) {
         </div>
       )}
 
+      {hurtParty && (
+        <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: 14 }}>
+          <input type="checkbox" checked={wantPush} onChange={(e) => setPush(e.target.checked)} style={{ marginTop: 3 }} />
+          <span>Push through the pain<span className="muted" style={{ display: 'block', fontSize: 12 }}>+{Math.round((PUSH.loot - 1) * 100)}% loot and XP, but each minor wound the party sets out with has a {Math.round(PUSH.worse * 100)}% chance of becoming a major one, on top of the odds below.</span></span>
+        </label>
+      )}
+      {(friends.length > 0 || rivals.length > 0) && offer.scale !== 'odd' && (
+        <p style={{ margin: 0, fontSize: 13 }}>
+          {friends.length > 0 && <span style={{ color: 'var(--q-moss)' }}>{friends.join('; ')} are friends: a little better on every check. </span>}
+          {rivals.length > 0 && <span style={{ color: 'var(--q-wax)' }}>{rivals.join('; ')} can’t stand each other: a little worse on every check.</span>}
+        </p>
+      )}
+
       {o && lo && (
         <div className="panel" style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}>
           <span className="label">The odds{calc!.hidden > 0 ? ' · a range, because something is hidden' : ''}</span>
@@ -381,7 +413,7 @@ export function SendSheet({ id }: { id: string }) {
       )}
 
       {problem && <p style={{ margin: 0, color: 'var(--q-wax)', fontSize: 14 }}>{problem}</p>}
-      <button className="btn btn-primary inked" disabled={!!problem} onClick={() => actions.send(offer.id, party, stance)} style={{ minHeight: 48, fontSize: 17 }}>
+      <button className="btn btn-primary inked" disabled={!!problem} onClick={() => actions.send(offer.id, party, stance, push)} style={{ minHeight: 48, fontSize: 17 }}>
         Send {party.length ? names(party.map((x) => byId(g, x)!.first)) : 'them'}
       </button>
     </Sheet>
@@ -399,6 +431,9 @@ export function ReportSheet({ id }: { id: string }) {
   useEffect(() => { if (o?.done && !o.read) actions.markRead(o.id); }, [o?.done, o?.read, o?.id, actions]);
   if (!o) return null;
   const seen = o.done ? o.result.stages.length : o.stageAt.filter((t) => t <= now).length;
+  const story = o.offer.story && g.stories?.find((s) => s.camp === o.offer.story!.camp);
+  const asked = (i: number) => o.result.asked?.find((q) => q.stage === i);
+  const homeward = o.done ? o.result.asked?.find((q) => q.stage === o.result.stages.length) : undefined;
   const injuredBack = Object.entries(o.result.members).filter(([, m]) => m.wounds?.length || m.injury);
   const fell = o.result.stages.filter((s) => s.died).map((s) => byId(g, s.died)!.first);
   return (
@@ -407,8 +442,10 @@ export function ReportSheet({ id }: { id: string }) {
       <div className="meta" style={{ marginTop: -6 }}>
         <span>{partyNames(g, o)}</span>
         {o.offer.scale === 'expedition' && <span>{STANCES[o.stance].name}</span>}
-        <span className="tnum">{o.done ? 'Back ' + shortClock(o.returnAt) : 'Back in ' + realDuration(o.returnAt - now)}</span>
+        <span className="tnum">{o.done ? 'Back ' + shortClock(o.returnAt) : 'Back in ' + realDuration(expectedBack(o, now) - now)}</span>
       </div>
+      {story && <p style={{ margin: 0, fontSize: 15, fontStyle: 'italic' }}>{chapterText(g, o.offer)}</p>}
+      <DecisionPanel g={g} o={o} now={now} />
       <ol style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
         {o.offer.stages.map((plan, i) => {
           const st = o.result.stages[i];
@@ -422,12 +459,14 @@ export function ReportSheet({ id }: { id: string }) {
               <span style={{ flex: 1, minWidth: 0 }}>
                 <span className="heading" style={{ fontSize: 16 }}>{plan.title}</span>
                 <span style={{ fontSize: 12, color: tone, marginLeft: 8, textTransform: 'uppercase', letterSpacing: '.08em' }}>{plan.kind === 'rest' ? 'Rest' : st.outcome}</span>
+                {asked(i) && <AskedLine g={g} q={asked(i)!} />}
                 {stageLines(g, o, i).map((l, k) => <span key={k} style={{ display: 'block', fontSize: 14 }}>{l}</span>)}
               </span>
             </li>
           );
         })}
       </ol>
+      {homeward && <AskedLine g={g} q={homeward} />}
       {o.done && o.result.turnedBack && <p style={{ margin: 0, fontSize: 14, fontStyle: 'italic' }}>They turned back before the end.</p>}
       {o.done && (
         <div className="panel" style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 4, fontSize: 14 }}>
@@ -438,6 +477,9 @@ export function ReportSheet({ id }: { id: string }) {
           {o.potions && Object.values(o.potions).some((x) => x.length) && <span className="muted">Potions drunk: {Object.entries(o.potions).filter(([, x]) => x.length).map(([k, x]) => byId(g, k)!.first + ' ' + x.join(', ')).join(' · ')}.</span>}
           {o.offer.recover && o.done && byId(g, o.offer.recover)?.tomb && <span style={{ color: 'var(--q-moss)' }}>{byId(g, o.offer.recover)!.first} was brought home and laid to rest.</span>}
           {o.offer.scale === 'odyssey' && g.regions[o.offer.region].liberated && o.done && <span style={{ color: 'var(--q-moss)', fontWeight: 600 }}>{REGIONS[o.offer.region].name} is free. The guild has an outpost there.</span>}
+          {o.push && <span className="muted">They went out hurt, for a quarter more loot and XP.</span>}
+          {o.offer.contested && g.rival && <span>{o.result.turnedBack || o.result.stages.at(-1)?.outcome === 'fail' ? g.rival.name + ' finished the job instead.' : 'They got there before ' + g.rival.name + '.'}</span>}
+          {story && o.offer.story!.chapter === CHAPTERS - 1 && story.done >= CHAPTERS && <span style={{ fontStyle: 'italic' }}>{arcOf(story).end}</span>}
           {fell.length > 0 && <span style={{ color: 'var(--q-wax)', fontWeight: 600 }}>{names(fell)} did not come back.</span>}
         </div>
       )}

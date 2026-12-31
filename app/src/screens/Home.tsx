@@ -8,7 +8,8 @@ import { reviewDue, reviewWeek } from '../sheets/ReviewSheet';
 import { dismissIosWarning, iosAtRisk } from '../storage';
 import { EVERY_NAME, habitReward, homeLayout, QM, reward, streakText } from '../domain/model';
 import type { HomeSection } from '../domain/model';
-import { champion } from '../domain/guild/engine';
+import { champion, decisionAt, expectedBack } from '../domain/guild/engine';
+import { eventOf, eventProgress } from '../domain/guild/events';
 import { realDuration } from '../domain/guild/adventurer';
 import { AdvCrest } from '../components/guildParts';
 import { Crest } from '../components/Crest';
@@ -30,6 +31,8 @@ export function Home() {
   const [noticesOpen, setNoticesOpen] = useState(false);
   const g = data.guild;
   const champ = g ? champion(g) : undefined;
+  const guildNow = g ? Math.max(g.t, Date.now() - g.founded) : 0;
+  const asking = g?.outings.some((o) => decisionAt(o, guildNow)?.you === false);
   const nextBack = g?.outings.filter((o) => !o.done).sort((a, b) => a.returnAt - b.returnAt)[0];
 
   const layout = homeLayout(data.profile);
@@ -285,9 +288,15 @@ export function Home() {
             <span className="tnum" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--color-accent-700)' }}>
               <Icon n="coins" size={16} /><span className="heading" style={{ fontSize: 17, color: 'var(--q-ink)' }}>{g?.gold ?? 0}</span>
             </span>
-            {nextBack && <span className="muted ellipsis" style={{ fontSize: 12, maxWidth: 110 }}>back in {realDuration(nextBack.returnAt - (Date.now() - g!.founded))}</span>}
+            {asking ? <span className="ellipsis" style={{ fontSize: 12, maxWidth: 130, color: 'var(--q-wax)' }}>a decision to make</span>
+              : nextBack && <span className="muted ellipsis" style={{ fontSize: 12, maxWidth: 110 }}>back in {realDuration(expectedBack(nextBack, guildNow) - guildNow)}</span>}
             <Icon n="chevron-right" size={16} />
           </button>
+          {g.event?.state === 'on' && (
+            <p className="muted tnum" style={{ margin: 0, padding: '0 14px 8px', fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Icon n={eventOf(g.event.id).icon} size={14} />{eventOf(g.event.id).name}: {Math.min(eventProgress(g), g.event.goal)} of {g.event.goal}
+            </p>
+          )}
         </section>
     ) : null,
   };

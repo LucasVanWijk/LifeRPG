@@ -17,6 +17,7 @@ export function CampaignSheet({ campKey }: { campKey: string | null }) {
   const [icon, setIcon] = useState<IconName>(existing?.icon ?? 'flag');
   const [size, setSize] = useState<SizeKey>(existing ? campSize(existing) : 'M');
   const [bearerId, setBearer] = useState<string | null>(existing?.bearerId ?? null);
+  const [story, setStory] = useState(!!existing?.story);
   const adventurers = data.guild?.adventurers.filter((a) => a.state === 'active') ?? [];
   const close = () => setUi({ campSheet: null });
   const title = existing ? 'Edit Campaign' : 'New Campaign';
@@ -24,7 +25,7 @@ export function CampaignSheet({ campKey }: { campKey: string | null }) {
     const n = name.trim();
     if (!n) return;
     const sz = CSIZE[size];
-    const c = { name: n, short: n.split(' ')[0], desc: desc.trim() || 'A new campaign.', xp: sz.xp, gold: sz.gold, seal: seal.trim() || n + ' seal', icon, bearerId };
+    const c = { name: n, short: n.split(' ')[0], desc: desc.trim() || 'A new campaign.', xp: sz.xp, gold: sz.gold, seal: seal.trim() || n + ' seal', icon, bearerId, story };
     if (campKey && existing) {
       // A campaign already won keeps the reward it paid.
       actions.updateCampaign(campKey, existing.completedOn ? { ...c, xp: existing.xp, gold: existing.gold } : c);
@@ -63,6 +64,12 @@ export function CampaignSheet({ campKey }: { campKey: string | null }) {
           </div>
           <span className="muted" style={{ fontSize: 12 }}>This campaign's quests level whoever carries it, instead of your Champion.</span>
         </div>
+      )}
+      {data.guild && (!existing?.completedOn || existing.story) && (
+        <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: 15 }}>
+          <input type="checkbox" checked={story} onChange={(e) => setStory(e.target.checked)} style={{ marginTop: 4 }} />
+          <span>Tell a story in the guild<span className="muted" style={{ display: 'block', fontSize: 12 }}>Finishing its quests opens chapters on the expedition board, and completing it opens the finale. Chapters wait for you, and the last one leaves an heirloom named after the reward title.</span></span>
+        </label>
       )}
       <div className="field"><label htmlFor="nc-seal">Reward title</label><input id="nc-seal" className="input" value={seal} onChange={(e) => setSeal(e.target.value)} placeholder="e.g. Explorer's seal" style={{ minHeight: 44 }} /></div>
       {!existing?.completedOn && (

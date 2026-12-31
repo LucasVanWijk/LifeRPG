@@ -5,7 +5,7 @@ import {
 } from '../domain/guild/content';
 import { ageYears, clockLabel, fullName, phaseAt, ratingShown, realDuration } from '../domain/guild/adventurer';
 import { offerMinutes } from '../domain/guild/board';
-import { active, champion, condView, expeditionsOut } from '../domain/guild/engine';
+import { active, champion, condView, decisionAt, expectedBack, expeditionsOut } from '../domain/guild/engine';
 import { lowerFirst, partyNames } from '../domain/guild/text';
 import { TRAIT } from '../domain/guild/traits';
 import { CONVICTION, vowText } from '../domain/guild/vows';
@@ -14,6 +14,7 @@ import type { Guild as GuildT, Offer, Outing } from '../domain/guild/types';
 import { Crest } from '../components/Crest';
 import { Icon } from '../components/Icon';
 import { Empty, Seg } from '../components/common';
+import { EventPanel, liveStories, StoryRow } from '../components/guildLive';
 import { AdvCrest, AdvRow, advSub, Stars, useGameNow } from '../components/guildParts';
 import { useStore, type GuildTab } from '../state/store';
 import { Legacy } from './Legacy';
@@ -25,7 +26,7 @@ export function Guild() {
   const g = data.guild;
   const now = useGameNow(g);
   if (!g) return null;
-  const unread = g.outings.filter((o) => o.done && !o.read).length;
+  const unread = g.outings.filter((o) => (o.done && !o.read) || decisionAt(o, now)?.you === false).length;
   return (
     <div className="screen" style={{ gap: 14 }}>
       <header style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -48,6 +49,7 @@ export function Guild() {
           <button className="btn btn-primary inked" onClick={() => actions.holiday(false)} style={{ minHeight: 38 }}>Come back</button>
         </div>
       )}
+      <EventPanel g={g} now={now} />
       <Seg<GuildTab> name="guild-tab" value={ui.guildTab} onChange={(v) => setUi({ guildTab: v })}
         style={{ display: 'grid', gridTemplateColumns: 'repeat(5,1fr)' }} optStyle={{ justifyContent: 'center', minHeight: 42, fontSize: 13, padding: '6px 2px' }}
         options={[
@@ -78,6 +80,7 @@ export function Section({ title, sub, children }: { title: string; sub?: string;
 function OutingCard({ g, o, now }: { g: GuildT; o: Outing; now: number }) {
   const { setUi } = useStore();
   const seen = o.stageAt.filter((t) => t <= now).length;
+  const word = decisionAt(o, now)?.you === false;
   const total = o.done ? o.result.stages.length : o.offer.stages.length;
   const fell = o.result.stages.slice(0, o.done ? undefined : seen).filter((s) => s.died).length;
   return (
@@ -88,7 +91,8 @@ function OutingCard({ g, o, now }: { g: GuildT; o: Outing; now: number }) {
         <span className="meta" style={{ marginTop: 0 }}>
           <span>{partyNames(g, o)}</span>
           {o.done ? <span style={{ color: fell ? 'var(--q-wax)' : 'var(--q-moss)' }}>{fell ? fell + ' fell · ' : ''}Report ready</span>
-            : <span className="tnum">Back in {realDuration(o.returnAt - now)}</span>}
+            : <span className="tnum">Back in {realDuration(expectedBack(o, now) - now)}</span>}
+          {word && <span style={{ color: 'var(--q-wax)', gap: 4 }}><Icon n="alert" size={12} />A decision to make</span>}
         </span>
         {!o.done && (
           <span style={{ display: 'flex', gap: 3, flexWrap: 'wrap' }} aria-label={seen + ' of ' + total + ' stages done'}>
@@ -161,9 +165,11 @@ export function OfferMeta({ o, g }: { o: Offer; g?: GuildT }) {
     <>
       <span className="meta" style={{ marginTop: 0 }}>
         {o.scale === 'odd' ? <span>Odd job</span> : <span>{o.scale === 'odyssey' ? 'Odyssey' : (o.major ? 'Major · tier ' : 'Tier ') + o.tier + ' · levels ' + tierLevels(o.tier).join('–')}</span>}
+        {o.story && <span>Chapter {o.story.chapter + 1}</span>}
         {o.scale !== 'odd' && <span>{REGIONS[o.region].name}</span>}
         <span className="tnum">{mins < 60 ? mins + ' min' : mins >= 24 * 60 ? Math.round(mins / 60 / 24 * 10) / 10 + ' days' : Math.round(mins / 6) / 10 + ' h'}</span>
         <span className="tnum">{o.minParty === o.maxParty ? o.minParty : o.minParty + '–' + o.maxParty} {o.maxParty === 1 ? 'adventurer' : 'adventurers'}</span>
+        {o.contested && g?.rival && <span style={{ color: 'var(--q-wax)' }}>{g.rival.name} want it too</span>}
         {o.needs.map((n) => <span key={n} style={{ color: 'var(--q-wax)' }}>Needs a {n === 'tank' ? 'Tank' : 'Healer'}</span>)}
       </span>
       {conds.length > 0 && (
@@ -185,7 +191,7 @@ function OfferCard({ o, g, phase }: { o: Offer; g: GuildT; phase: number }) {
   return (
     <button className="agenda-row" onClick={() => setUi({ offerSheet: o.id })} style={{ gap: 12, padding: '10px 2px' }}>
       <span className="seal" style={{ width: 34, height: 34, flex: 'none' }}>
-        <Icon n={o.tutorial ? 'star' : o.recover ? 'skull' : o.scale === 'odd' ? 'scroll' : o.scale === 'odyssey' ? 'compass' : OFFER_KIND[o.kind].icon} size={16} />
+        <Icon n={o.story ? 'book-open' : o.tutorial ? 'star' : o.recover ? 'skull' : o.scale === 'odd' ? 'scroll' : o.scale === 'odyssey' ? 'compass' : OFFER_KIND[o.kind].icon} size={16} />
       </span>
       <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
         <span className="heading" style={{ fontSize: 17, lineHeight: 1.2 }}>{o.name}</span>
@@ -194,7 +200,7 @@ function OfferCard({ o, g, phase }: { o: Offer; g: GuildT; phase: number }) {
           <span style={{ display: 'flex', alignItems: 'center', gap: 4, color: 'var(--color-accent-700)', flexWrap: 'wrap' }}>
             {o.stages.map((st, i) => <span key={i} title={st.title}><Icon n={STAGE_ICON[st.kind]} size={13} /></span>)}
             <span className="muted" style={{ fontSize: 12, marginLeft: 6 }}>
-              {o.recover ? 'Recovery' : OFFER_KIND[o.kind].name}{o.expires < Number.MAX_SAFE_INTEGER ? ' · leaves in ' + (days <= 1 ? 'a day' : days + ' days') : ''}
+              {o.story ? 'Waits for you · ' + OFFER_KIND[o.kind].name : o.recover ? 'Recovery' : OFFER_KIND[o.kind].name}{o.expires < Number.MAX_SAFE_INTEGER ? ' · leaves in ' + (days <= 1 ? 'a day' : days + ' days') : ''}
             </span>
           </span>
         )}
@@ -206,10 +212,12 @@ function OfferCard({ o, g, phase }: { o: Offer; g: GuildT; phase: number }) {
 }
 
 function Board({ g }: { g: GuildT }) {
+  const { data } = useStore();
+  const stories = liveStories(g, data.camps), chapters = g.board.filter((o) => o.story);
   const phase = phaseAt(g.t);
   const odd = g.board.filter((o) => o.scale === 'odd').sort((a, b) => Number(!!b.tutorial) - Number(!!a.tutorial));
   const rec = g.board.filter((o) => o.recover);
-  const all = g.board.filter((o) => o.scale === 'expedition' && !o.recover).sort((a, b) => a.tier - b.tier);
+  const all = g.board.filter((o) => o.scale === 'expedition' && !o.recover && !o.story).sort((a, b) => a.tier - b.tier);
   const exp = all.filter((o) => !o.major), major = all.filter((o) => o.major);
   const ody = g.board.filter((o) => o.scale === 'odyssey');
   const hall = hallLevel(g);
@@ -223,6 +231,13 @@ function Board({ g }: { g: GuildT }) {
       {rec.length > 0 && (
         <Section title="Bring them home" sub="Recovery expeditions">
           {rec.map((o) => <OfferCard key={o.id} o={o} g={g} phase={phase} />)}
+        </Section>
+      )}
+      {(stories.length > 0 || Object.values(data.camps).some((c) => !c.completedOn)) && (
+        <Section title="Storylines" sub="Told by your real campaigns">
+          {chapters.map((o) => <OfferCard key={o.id} o={o} g={g} phase={phase} />)}
+          {stories.map((s) => <StoryRow key={s.camp} g={g} s={s} />)}
+          {!stories.length && <Empty>Edit a campaign and choose “Tell a story in the guild”. Its quests then open chapters here, and they wait for as long as you need.</Empty>}
         </Section>
       )}
       <Section title="Expeditions" sub={expeditionsOut(g) + ' of ' + outLimit(g) + ' out · for one, or two'}>
@@ -240,7 +255,30 @@ function Board({ g }: { g: GuildT }) {
           {!ody.length && <Empty>No lairs known. Odysseys need a Cartographer to chart a region beyond the Hearthlands, and a lair not yet freed.</Empty>}
         </Section>
       )}
+      <RivalSection g={g} />
     </>
+  );
+}
+
+/** The other guild, and how the two of you compare. */
+function RivalSection({ g }: { g: GuildT }) {
+  const r = g.rival;
+  if (!r) return null;
+  const rows = [{ name: g.name, crest: g.crestSeed, renown: g.renown, you: true }, { name: r.name, crest: r.crest, renown: r.renown, you: false }].sort((a, b) => b.renown - a.renown || Number(b.you) - Number(a.you));
+  return (
+    <Section title="The other guild" sub={r.won + r.lost ? 'Contested jobs: ' + r.won + ' won, ' + r.lost + ' lost' : undefined}>
+      {rows.map((x, i) => (
+        <div key={x.name} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 2px', borderTop: '1px solid var(--q-rule)' }}>
+          <span className="heading tnum" style={{ width: 16 }}>{i + 1}</span>
+          <Crest seed={x.crest} size={30} />
+          <span className="heading ellipsis" style={{ flex: 1, minWidth: 0, fontSize: 16, fontWeight: x.you ? 700 : 400 }}>{x.name}</span>
+          <span className="tnum" style={{ fontSize: 14 }}>{x.renown} renown</span>
+        </div>
+      ))}
+      <p className="muted" style={{ margin: '6px 0 0', fontSize: 12 }}>
+        {r.last ? 'Last seen at ' + r.last.name + '. ' : ''}They only take jobs that were about to leave your board. Now and then they are after a major one: see it through first, and it earns half as much renown again.{r.years ? ' You have had the better of ' + r.years + (r.years === 1 ? ' year.' : ' years.') : ''}
+      </p>
+    </Section>
   );
 }
 

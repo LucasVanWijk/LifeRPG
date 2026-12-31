@@ -2,7 +2,7 @@
 // and `advance` plays out everything that happened since the last time it ran.
 import type { Attr, BuildingId, CharterId, ClassId, ConditionId, PotionKind, Slot, Stance } from './content';
 import {
-  ATTR_MAX, AUTO_REST, BUILDINGS, CLASSES, DAYS_PER_SEASON, DAYS_PER_YEAR, ERA_YEARS, FORGE_IRON, GRADE_VALUE,
+  ATTR_MAX, AUTO_REST, BUILDINGS, CLASSES, HEALER, PUSH, RIVAL, RIVAL_XP, DAYS_PER_SEASON, DAYS_PER_YEAR, ERA_YEARS, FORGE_IRON, GRADE_VALUE,
   hireFee, insurance, LAST_JOB_PENALTY, LIBERATED, MARKET_SIZE, MONUMENT, NOTICE_FEE, ODD_JOBS_ON_BOARD, ODYSSEY, PATROL_YIELD, PHASE_EFFECT, PHASE_MS, PHASES_PER_DAY,
   PHASES_PER_YEAR, POTIONS, POTIONS_PER_ADVENTURER, PRACTICE_PER_POINT, PURSE_SHARE, RACES, RECRUIT_STAY_DAYS, REGION_ORDER, REGIONS, RENOWN_UNIT, REST_MULT, SCARS,
   SELL_PRICE, SLOTS, SPOIL_PHASES, START_GOLD, START_STOCK, STANCES, STARTING_BUILDINGS, STOCK_KEYS, STREAK_MILESTONES, TAVERN_REFRESH_DAYS, TRAIN_XP, WEEK_DAYS,
@@ -10,20 +10,26 @@ import {
 } from './content';
 import { addXp, canGoOut, dayOfPhase, hasRole, isActive, makeAdventurer, phaseAt } from './adventurer';
 import { backstory, pickTraits } from './traits';
+import { growBonds, provingThemselves, withBond } from './bonds';
+import type { Situation, Way } from './choices';
+import { situation } from './choices';
+import { eventDay } from './events';
+import { contestHome, rivalOf, rivalTakes, rivalYear } from './rival';
+import { chapterHome, placeChapters } from './stories';
 import type { VowKind } from './vows';
 import { fxFor, makeVow, pickConviction } from './vows';
 import { makeExpedition, makeOddJob, makeOdyssey, makeRecovery, tutorialJob } from './board';
 import { better, itemIron, itemValue, makeDraft } from './gear';
 import { births, closeEra, comeOfAge, kin, pairUp } from './legacy';
 import type { Ctx } from './resolve';
-import { outingRenown, resolve, snapshot } from './resolve';
+import { outingRenown, resolve, snapshot, wayChances } from './resolve';
 import { rngFor } from './rng';
 import {
   boardSize, buildProblem, costOf, hallLevel, happyTalent, isLegend, legendBonus, levelOf, outLimit, production, rosterLimit, seasonCount,
   seasonIndex, staffMult, staffOf, staffSlots, stoneCut, storageCap, tavernSize, tierLimit, value, dayOf,
 } from './town';
 import { active, byId, champion, log, nextId, trimChronicle } from './util';
-import { AWAY_HEAL, FATIGUE_REGEN, fatigueFloor, SCAR_CHANCE, SCAR_CHANCE_TREATED, STAMINA_REGEN, staminaCap } from './wounds';
+import { AWAY_HEAL, FATIGUE_REGEN, fatigueFloor, makeWound, SCAR_CHANCE, SCAR_CHANCE_TREATED, STAMINA_REGEN, staminaCap } from './wounds';
 import type { Wound, WoundSource } from './types';
 import { servedCount, visitWeek } from './visitors';
 import type { Adventurer, Duty, Entry, GameMs, Guild, Item, ItemDraft, LedgerEntry, Offer, Outing, Potion } from './types';
@@ -75,6 +81,8 @@ export function found(f: Founding, now: number, starter = 0): Guild {
   g.layout = 3;
   g.renownUnit = RENOWN_UNIT;
   g.rules = RULES;
+  g.event = null;
+  rivalOf(g);
   g.adventurers.push({ ...starters(f.seed)[starter], id: nextId(g, 'a') });
   g.board.push(tutorialJob(nextId(g, 'o')));
   phaseTick(g, 0);
@@ -152,6 +160,8 @@ export function upgradeGuild(raw: Guild): Guild {
     fillBoard(g, dayOf(g.t), 0);
     g.rules = RULES;
   }
+  g.event ??= null;
+  rivalOf(g);
   return g;
 }
 
@@ -279,7 +289,10 @@ function phaseTick(g: Guild, p: number) {
   if (p % PHASES_PER_DAY !== 0) return;
 
   // A new day.
+  rivalTakes(g, g.board.filter((o) => o.scale !== 'odd' && o.expires <= p), day);
   g.board = g.board.filter((o) => o.scale === 'odd' || o.expires > p);
+  eventDay(g, day, (a, xp) => { gainXp(g, a, xp); });
+  placeChapters(g);
   fillBoard(g, day, patrolling);
   g.recruits = g.recruits.filter((r) => r.leaves > p);
   // Once a week, strangers come to town and pay a little for what it offers.
@@ -302,6 +315,7 @@ function phaseTick(g: Guild, p: number) {
     log(g, { k: 'year', v: year });
     births(g, p, year);
     kin(g, p, year);
+    rivalYear(g);
     if ((year - 1) % ERA_YEARS === 0 && year > 1) closeEra(g, year - 1);
   }
 }
@@ -309,9 +323,11 @@ function phaseTick(g: Guild, p: number) {
 /** Posts expeditions until the board is full, and the lairs that can be reached. */
 function fillBoard(g: Guild, day: number, patrolling: number) {
   const regions = REGION_ORDER.filter((_, i) => i <= levelOf(g, 'cartographer'));
-  const open = g.board.filter((o) => o.scale === 'expedition' && !o.recover).length;
+  const open = g.board.filter((o) => o.scale === 'expedition' && !o.recover && !o.story).length;
   for (let i = open; i < boardSize(g, patrolling); i++) {
     g.board.push(makeExpedition(rngFor(g.seed, 'board', day, i), nextId(g, 'o'), day, { maxTier: tierLimit(g), regions, majors: hallLevel(g) >= MAJOR.hall }));
+    const o = g.board[g.board.length - 1];
+    if (o.major && rngFor(g.seed, 'contest', day, i).chance(RIVAL.contested)) o.contested = true;
   }
   if (hallLevel(g) >= ODYSSEY.hall) {
     for (const r of regions) {
@@ -524,6 +540,7 @@ function returnHome(g: Guild, o: Outing) {
   o.applied = o.result.stages.length;
   const p = phaseNow(g);
   const real = o.offer.scale !== 'odd';
+  delete o.ctx;
   const survivors = o.party.map((id) => byId(g, id)).filter((a): a is Adventurer => !!a && (a.state === 'active' || (a.state === 'retired' && !!a.lastJob)));
   for (const a of survivors) {
     const m = o.result.members[a.id];
@@ -532,6 +549,14 @@ function returnHome(g: Guild, o: Outing) {
     a.stamina = Math.min(staminaCap(a.wounds), m.stamina);
     a.fatigue = Math.max(m.fatigue, fatigueFloor(a, p));
     if (a.lastJob) { a.lastJob = false; a.recalled = true; }
+    // Pushed through the pain, a wound can turn bad.
+    if (o.push) for (const w of a.wounds) {
+      const r = rngFor(g.seed, 'push', o.id, w.id);
+      if (w.severity !== 'minor' || !r.chance(PUSH.worse)) continue;
+      const bad = makeWound(r, w.source, 'major');
+      Object.assign(w, { severity: 'major', text: bad.text, left: bad.phases, total: bad.phases, tended: undefined, treated: undefined });
+      log(g, { k: 'worse', a: a.id, o: o.id, t: bad.text });
+    }
     const cured = !!o.potions[a.id]?.includes('cure');
     for (const nw of m.wounds ?? []) {
       const phases = cured ? nw.phases / 2 : nw.phases;
@@ -551,6 +576,7 @@ function returnHome(g: Guild, o: Outing) {
     }
     for (const b of survivors) if (b.id !== a.id) a.shared[b.id] = (a.shared[b.id] ?? 0) + 1;
   }
+  if (real) growBonds(g, survivors);
   // Loot.
   const gold = o.result.loot.gold;
   const holders = survivors.filter((a) => a.state === 'active');
@@ -566,6 +592,7 @@ function returnHome(g: Guild, o: Outing) {
   const finished = o.result.stages.length === o.offer.stages.length && o.result.stages[o.result.stages.length - 1].outcome !== 'fail';
   // Every expedition and odyssey earns renown for the checks it passed; a flawless one earns as much again.
   o.renown = outingRenown(o.offer, o.result.stages.map((s) => s.outcome));
+  if (o.offer.contested) o.renown = Math.round(o.renown * contestHome(g, o, finished));
   g.renown += o.renown;
   if (full && o.offer.tier >= 5) for (const a of survivors) a.clears5++;
   if (o.offer.scale === 'odyssey' && finished && o.offer.stages[o.offer.stages.length - 1].kind === 'boss' && survivors.length && !g.regions[o.offer.region].liberated) {
@@ -585,6 +612,7 @@ function returnHome(g: Guild, o: Outing) {
       log(g, { k: 'tomb', a: lost.id });
     }
   }
+  if (o.offer.story) chapterHome(g, o, finished);
   // Vows.
   const bossDown = o.result.stages.some((st, i) => o.offer.stages[i].kind === 'boss' && st.outcome !== 'fail');
   const noDeaths = o.party.every((id) => !o.result.members[id]?.wounds?.some((w) => w.severity === 'major'));
@@ -689,6 +717,29 @@ export function treat(g0: Guild, advId: string, woundId: string): Result {
   return { ok: true, guild: g };
 }
 
+/** What the travelling healer asks for a wound: more, the longer it still has to go. */
+export const tendCost = (w: Pick<Wound, 'left'>) => Math.round(HEALER.base + (HEALER.perDay * w.left) / PHASES_PER_DAY);
+export function tendProblem(g: Guild, a: Adventurer, w: Wound): string | null {
+  if (w.severity === 'trivial') return 'It will heal by itself';
+  if (w.tended) return 'The healer has done what they can';
+  if (a.awayOn) return 'They are away';
+  if (g.gold < tendCost(w)) return 'Not enough gold';
+  return null;
+}
+/** Pays a travelling healer: half the time a wound still has to go, once per wound. Works without an Infirmary, and on top of one. */
+export function tend(g0: Guild, advId: string, woundId: string): Result {
+  const a0 = byId(g0, advId), w0 = a0?.wounds.find((w) => w.id === woundId);
+  if (!a0 || !w0) return fail('No such wound');
+  const problem = tendProblem(g0, a0, w0);
+  if (problem) return fail(problem);
+  const g = draft(g0);
+  const w = byId(g, advId)!.wounds.find((x) => x.id === woundId)!;
+  g.gold -= tendCost(w);
+  w.left *= HEALER.left;
+  w.tended = true;
+  return { ok: true, guild: g };
+}
+
 /** Makes someone Champion. XP banked while there was none goes to them. */
 export function setChampion(g0: Guild, id: string): Result {
   const a0 = byId(g0, id);
@@ -773,7 +824,7 @@ export function departure(g: Guild, offer: Offer) {
 }
 
 /** The numbers a party goes out with, once its gear and potions are settled. `forOdds` leaves out conditions the party can't see. */
-function buildCtx(g: Guild, offer: Offer, party: string[], stance: Stance, plan: Record<string, PotionKind[]>, forOdds: boolean): { ctx: Ctx; hidden: number } {
+function buildCtx(g: Guild, offer: Offer, party: string[], stance: Stance, plan: Record<string, PotionKind[]>, forOdds: boolean, push = false): { ctx: Ctx; hidden: number } {
   const { fx, dark } = departure(g, offer);
   const view = condView(g, offer);
   const real = offer.scale !== 'odd';
@@ -784,23 +835,28 @@ function buildCtx(g: Guild, offer: Offer, party: string[], stance: Stance, plan:
     offer, stance, charter: g.charter,
     members: party.map((id) => {
       const a = byId(g, id)!;
-      return snapshot(a, { ward: plan[id]?.includes('ward'), heal: plan[id]?.includes('heal'), penalty: a.state === 'retired' && !a.recalled ? LAST_JOB_PENALTY : 0 });
+      const m = snapshot(a, { ward: plan[id]?.includes('ward'), heal: plan[id]?.includes('heal'), penalty: a.state === 'retired' && !a.recalled ? LAST_JOB_PENALTY : 0 });
+      const here = (kind: 'friend' | 'rival') => withBond(a, kind).filter((x) => party.includes(x) && x !== a.partnerId);
+      return { ...m, friends: here('friend'), rivals: here('rival'), xpMult: m.xpMult * (provingThemselves(g, a, party) ? RIVAL_XP : 1) };
     }),
     conditions: conds,
-    lootMult: fx.loot * (g.regions[offer.region].liberated ? LIBERATED.loot : 1),
+    lootMult: (push ? PUSH.loot : 1) * fx.loot * (g.regions[offer.region].liberated ? LIBERATED.loot : 1),
     goldMult: (g.charter === 'mercantile' ? 1.15 : 1) * (1 + legendBonus(g, 'rogue')) * (1 + party.reduce((n, id) => n + (byId(g, id) ? fxFor(byId(g, id)!).g : 0), 0) / Math.max(1, party.length)),
     phase: departure(g, offer).phase,
     matMult: 1 + legendBonus(g, 'ranger'),
-    xpMult: (g.charter === 'martial' ? 1.15 : 1) * library * (1 + legendBonus(g, 'arcanist')),
+    xpMult: (push ? PUSH.xp : 1) * (g.charter === 'martial' ? 1.15 : 1) * library * (1 + legendBonus(g, 'arcanist')),
     injuryMult: (1 - legendBonus(g, 'guardian')) * (1 - stoneCut(g, offer.region)),
   };
   return { ctx, hidden: forOdds ? view.filter((c) => c.hidden).length : 0 };
 }
 
+/** Pushing on through the pain: for expeditions with someone in the party who has a minor wound. */
+export const canPush = (g: Guild, offer: Offer, party: string[]) => offer.scale !== 'odd' && party.some((id) => byId(g, id)?.wounds.some((w) => w.severity === 'minor'));
+
 /** What a party would go out with if sent now (for the odds panel): nothing is changed. */
-export function ctxFor(g: Guild, offer: Offer, party: string[], stance: Stance): { ctx: Ctx; hidden: number } {
+export function ctxFor(g: Guild, offer: Offer, party: string[], stance: Stance, push = false): { ctx: Ctx; hidden: number } {
   const g2 = draft(g);
-  return buildCtx(g2, offer, party, stance, prepare(g2, offer, party), true);
+  return buildCtx(g2, offer, party, stance, prepare(g2, offer, party), true, push && canPush(g, offer, party));
 }
 
 /** How long an outing takes, in game time. */
@@ -810,8 +866,13 @@ export function duration(g: Guild, offer: Offer, stance: Stance): number {
   return (offer.phases ?? 1) * PHASE_MS * STANCES[stance].duration * fx.duration * (g.regions[offer.region].liberated ? LIBERATED.duration : 1) * (1 - legendBonus(g, 'blademaster'));
 }
 
-/** Sends a party. The outcome is decided now and revealed stage by stage. */
-export function send(g0: Guild, offerId: string, party: string[], stance: Stance): Result {
+const timing = (from: number, slot: number, n: number) => {
+  const stageAt = Array.from({ length: n }, (_, i) => Math.round(from + slot * (i + 1)));
+  return { stageAt, returnAt: Math.round(stageAt[n - 1] + slot) };
+};
+
+/** Sends a party. The outcome is decided now and revealed stage by stage; a decision on the way can still change the rest. */
+export function send(g0: Guild, offerId: string, party: string[], stance: Stance, wantPush = false): Result {
   const offer0 = g0.board.find((o) => o.id === offerId);
   if (!offer0) return fail('That offer is gone');
   const problem = sendProblem(g0, offer0, party);
@@ -820,17 +881,54 @@ export function send(g0: Guild, offerId: string, party: string[], stance: Stance
   const offer = g.board.find((o) => o.id === offerId)!;
   const id = nextId(g, 'x');
   const potions = prepare(g, offer, party);
-  const { ctx } = buildCtx(g, offer, party, stance, potions, false);
+  const push = wantPush && canPush(g, offer, party);
+  const { ctx } = buildCtx(g, offer, party, stance, potions, false, push);
   const result = resolve(ctx, rngFor(g.seed, 'outing', id));
   const dur = duration(g, offer, stance);
   const n = offer.stages.length, slot = dur / (n + 1);
-  const stageAt = result.stages.map((_, i) => Math.round(g.t + slot * (i + 1)));
-  const returnAt = Math.round(stageAt[stageAt.length - 1] + slot);
-  g.outings.push({ id, offer, party, stance, departAt: g.t, stageAt, returnAt, result, applied: 0, done: false, read: false, potions, phase: departure(g, offer).phase });
+  const { offer: _, ...kept } = ctx;
+  void _;
+  g.outings.push({
+    id, offer, party, stance, departAt: g.t, ...timing(g.t, slot, result.stages.length), result, applied: 0, done: false, read: false, potions, phase: departure(g, offer).phase,
+    ...(result.asked || offer.scale !== 'odd' ? { ctx: kept, slot } : {}), ...(push ? { push } : {}),
+  });
   g.board = g.board.filter((o) => o.id !== offerId);
   for (const pid of party) { const a = byId(g, pid)!; a.awayOn = id; if (a.state === 'retired') a.lastJob = true; }
   return { ok: true, guild: g };
 }
+
+// ── Decisions on the road ────────────────────────────────────
+
+export interface Decision { stage: number; sit: Situation; who?: string; /** What happens if nobody says otherwise, or what you said. */ way: Way; you: boolean; closes: GameMs }
+
+/** What a party out there is deciding right now, if anything. It is open from one stage to the next. */
+export function decisionAt(o: Outing, now: GameMs): Decision | null {
+  if (o.done || !o.ctx || !o.slot) return null;
+  for (const q of o.result.asked ?? []) {
+    const closes = Math.round(o.departAt + o.slot * (q.stage + 1));
+    if (now >= o.stageAt[q.stage - 1] && now < closes) return { stage: q.stage, sit: situation(q.sit), who: q.who, way: q.way, you: q.you, closes };
+  }
+  return null;
+}
+/** The chances of the next stage for each way of going about it. */
+export const decisionChances = (g: Guild, o: Outing, stage: number) => wayChances({ ...o.ctx!, offer: o.offer }, rngFor(g.seed, 'outing', o.id), o.picks ?? {}, stage);
+
+/** Tells a party what to do. What has happened stays as it was; the rest of the trip is played again with your choice. */
+export function decide(g0: Guild, id: string, stage: number, way: Way): Result {
+  const o0 = g0.outings.find((x) => x.id === id);
+  const q = o0 && decisionAt(o0, g0.t);
+  if (!q || q.stage !== stage) return fail('They have already decided');
+  const g = draft(g0);
+  const o = g.outings.find((x) => x.id === id)!;
+  o.picks = { ...o.picks, [q.stage]: way };
+  o.result = resolve({ ...o.ctx!, offer: o.offer }, rngFor(g.seed, 'outing', o.id), o.picks);
+  Object.assign(o, timing(o.departAt, o.slot!, o.result.stages.length));
+  return { ok: true, guild: g };
+}
+
+/** When a party is expected: as planned until its last stage is over, so an early return isn't given away. */
+export const expectedBack = (o: Outing, now: GameMs) =>
+  (o.done || !o.slot || now >= o.stageAt[o.stageAt.length - 1] ? o.returnAt : Math.round(o.departAt + o.slot * (o.offer.stages.length + 1)));
 
 export function markRead(g0: Guild, id: string): Guild {
   const o = g0.outings.find((x) => x.id === id);

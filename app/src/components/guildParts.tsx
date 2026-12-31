@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import type { Adventurer, Guild } from '../domain/guild/types';
 import { BUILDINGS, CLASSES, RACES } from '../domain/guild/content';
 import { fullName, ratingShown, realDuration } from '../domain/guild/adventurer';
-import { effectiveDuty } from '../domain/guild/engine';
+import { decisionAt, effectiveDuty, expectedBack } from '../domain/guild/engine';
 import { hash } from '../domain/guild/rng';
 import { Crest } from './Crest';
 import { Icon } from './Icon';
@@ -43,14 +43,14 @@ export function status(g: Guild, a: Adventurer, phase: number, now: number): { t
   if (a.state === 'child') return { text: 'Growing up', tone: 'gone' };
   if (a.state === 'retired') {
     const post = a.staffAt ? g.buildings.find((b) => b.id === a.staffAt) : undefined;
-    if (a.awayOn) { const o = g.outings.find((x) => x.id === a.awayOn); return { text: 'One last job' + (o ? ' · back in ' + realDuration(o.returnAt - now) : ''), tone: 'away' }; }
+    if (a.awayOn) { const o = g.outings.find((x) => x.id === a.awayOn); return { text: 'One last job' + (o ? ' · back in ' + realDuration(expectedBack(o, now) - now) : ''), tone: 'away' }; }
     return { text: post ? 'Retired · works at the ' + BUILDINGS[post.type].name : 'Retired', tone: 'gone' };
   }
   if (a.state === 'fallen') return { text: 'Fell' + (a.fellAt ? ' at ' + a.fellAt : ''), tone: 'gone' };
   if (a.state === 'left') return { text: 'Left the guild', tone: 'gone' };
   if (a.awayOn) {
     const o = g.outings.find((x) => x.id === a.awayOn);
-    return { text: o ? o.offer.name + ' · back in ' + realDuration(o.returnAt - now) : 'Away', tone: 'away' };
+    return { text: o ? o.offer.name + ' · ' + (decisionAt(o, now)?.you === false ? 'waiting for a word' : 'back in ' + realDuration(expectedBack(o, now) - now)) : 'Away', tone: 'away' };
   }
   const w = worst(a.wounds);
   if (w === 'major') return { text: 'Badly wounded', tone: 'bad' };

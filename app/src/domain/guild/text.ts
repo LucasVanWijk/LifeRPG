@@ -6,6 +6,7 @@ import { BUILDINGS, CLASSES, hallRank, PHASES_PER_YEAR, REGIONS } from './conten
 import { fullName } from './adventurer';
 import { byId } from './engine';
 import { hash } from './rng';
+import { eventOf } from './events';
 import type { VowKind } from './vows';
 import { vowText } from './vows';
 import type { Entry, Guild, Outing } from './types';
@@ -66,6 +67,15 @@ export function entryText(g: Guild, e: Entry): EntryView {
     case 'legend': return { text: who + ' is remembered as a legend.', icon: 'trophy', tone: 'good' };
     case 'vowkept': return { text: who + ' kept their vow: ' + vowText({ kind: e.t as VowKind, target: e.v ?? 1, region: e.b as RegionId }).toLowerCase() + '.', icon: 'check', tone: 'good' };
     case 'vowbroken': return { text: who + '’s vow was never kept: ' + vowText({ kind: e.t as VowKind, target: e.v ?? 1, region: e.b as RegionId }).toLowerCase() + '.', icon: 'feather', tone: 'plain' };
+    case 'worse': return { text: 'Pushed too far, ' + who + '’s wound turned into ' + e.t + '.', icon: 'heart', tone: 'bad' };
+    case 'bond': return e.t === 'friend' ? { text: who + ' and ' + nameOf(g, e.b) + ' have become friends.', icon: 'users', tone: 'good' } : { text: who + ' and ' + nameOf(g, e.b) + ' can’t stand each other.', icon: 'alert', tone: 'plain' };
+    case 'chapter': return { text: 'Chapter ' + e.v + ' of ' + e.t + ' is over (' + e.b + ').', icon: 'book-open', tone: 'good' };
+    case 'storyend': return { text: e.t + ' has come to its end, and so has ' + e.b + '.', icon: 'book-open', tone: 'good' };
+    case 'contestwon': return { text: 'The guild beat ' + e.b + ' to ' + e.t + '.', icon: 'flag', tone: 'good' };
+    case 'contestlost': return { text: e.b + ' finished ' + e.t + ' where the guild’s party could not.', icon: 'flag', tone: 'bad' };
+    case 'rivalyear': return { text: e.b === 'you' ? 'The guild made more of a name for itself this year than ' + e.t + ', by ' + e.v + ' renown.' : e.t + ' had the better year, by ' + e.v + ' renown.', icon: 'trophy', tone: e.b === 'you' ? 'good' : 'plain' };
+    case 'eventwon': return { text: eventOf(e.t ?? '').won + '. That was ' + lowerFirst(eventOf(e.t ?? '').name) + '.', icon: eventOf(e.t ?? '').icon, tone: 'good' };
+    case 'eventover': return { text: eventOf(e.t ?? '').name + ' passed without much help from the guild.', icon: eventOf(e.t ?? '').icon, tone: 'plain' };
     case 'region': return { text: (REGIONS[e.t as RegionId]?.name ?? 'A region') + ' was charted.', icon: 'map', tone: 'good' };
   }
 }
@@ -109,11 +119,12 @@ export function stageLines(g: Guild, o: Outing, i: number): string[] {
   const st = o.result.stages[i];
   const plan = o.offer.stages[i];
   const kind = o.offer.scale === 'odd' ? 'odd' : plan.kind;
-  const pool = LINES[kind][st.outcome];
   const h = hash(o.id, i);
   // Who the line is about: anyone still with the party at this stage.
   const fallenBefore = new Set(o.result.stages.slice(0, i).map((s) => s.died).filter(Boolean));
   const here = o.party.filter((id) => !fallenBefore.has(id));
+  // Someone out alone has nobody beside them to mention.
+  const pool = LINES[kind][st.outcome].filter((l) => here.length > 1 || !/\{b\}|others/.test(l));
   const a = firstOf(g, here[h % here.length]);
   const b = firstOf(g, here[(h + 1) % here.length]);
   const lines = [pool[h % pool.length].replace('{a}', a).replace('{b}', here.length > 1 ? b : a)];

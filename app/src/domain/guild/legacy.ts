@@ -13,7 +13,7 @@ export function pairUp(g: Guild, season: number) {
   const free = g.adventurers.filter((a) => a.state === 'active' && !a.partnerId);
   for (let i = 0; i < free.length; i++) for (let j = i + 1; j < free.length; j++) {
     const a = free[i], b = free[j];
-    if (a.partnerId || b.partnerId || (a.shared[b.id] ?? 0) < COUPLE_SHARED) continue;
+    if (a.partnerId || b.partnerId || (a.shared[b.id] ?? 0) < COUPLE_SHARED || a.bonds?.[b.id] === 'rival') continue;
     if (!rngFor(g.seed, 'pair', season, a.id, b.id).chance(COUPLE_CHANCE)) continue;
     a.partnerId = b.id; b.partnerId = a.id;
     log(g, { k: 'pair', a: a.id, b: b.id });

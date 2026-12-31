@@ -66,6 +66,8 @@ export interface Campaign {
   completedOn?: string | null;
   /** The adventurer who carries this campaign: its quests' rewards go to them instead of the Champion. */
   bearerId?: string | null;
+  /** Tells a story in the guild: its quests open chapters on the expedition board. */
+  story?: boolean;
   updated?: number;
 }
 
