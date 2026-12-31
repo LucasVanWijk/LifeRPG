@@ -4,7 +4,7 @@
 import type { CharterId, CondOrUnknown, ConditionId, Role, StageKind, StockKey } from './content';
 import {
   BOLD_XP, BOSS_EXTRA, RENOWN, CLEAR_AT, COND_PENALTY, difficulty, MISSING_ROLE, ODYSSEY_XP, RACES, ROLE_WEIGHT, SIZE_BONUS, STAGE_GOLD, STAGE_HERBS,
-  STAGE_MATERIALS, STANCES, STOCK_KEYS, STRAIN_AT, xpFor, CLASS_COUNTERS, RACE_COUNTERS,
+  STAGE_MATERIALS, STANCES, STOCK_KEYS, STRAIN_AT, xpFor, CLASS_COUNTERS, RACE_COUNTERS, MAJOR, EASE, SOLO_FIT, SOLO_FIT_BONUS,
 } from './content';
 import type { Stance } from './content';
 import { rating, role, rolesOf } from './adventurer';
@@ -82,6 +82,9 @@ function memberRating(ctx: Ctx, m: Member, kind: Exclude<StageKind, 'rest'>, n: 
   return base * staminaFactor(stamina) * fatigueFactor(fatigue) * m.woundFactor;
 }
 
+/** A major expedition or an odyssey: played by the rules for groups. */
+export const isGroup = (o: Pick<Offer, 'scale' | 'major'>) => o.scale === 'odyssey' || !!o.major;
+
 /** What the party brings to a check of this kind. */
 export function partyScore(ctx: Ctx, s: State, kind: Exclude<StageKind, 'rest'>): number {
   const idx = everyone(s);
@@ -90,7 +93,8 @@ export function partyScore(ctx: Ctx, s: State, kind: Exclude<StageKind, 'rest'>)
   for (const i of idx) { const m = ctx.members[i]; const wt = Math.max(...m.roles.map((r) => w[r])); sum += wt * memberRating(ctx, m, kind, idx.length, s.stamina[i], s.fatigue[i]); weights += wt; }
   let score = sum / Math.max(1e-9, weights) + SIZE_BONUS * Math.min(5, idx.length - 1);
   const miss = MISSING_ROLE[kind];
-  if (miss && !idx.some((i) => ctx.members[i].roles.includes(miss.role))) score -= miss.penalty;
+  if (!isGroup(ctx.offer)) score += idx.some((i) => ctx.members[i].roles.some((r) => SOLO_FIT[kind].includes(r))) ? SOLO_FIT_BONUS : -SOLO_FIT_BONUS;
+  else if (miss && !idx.some((i) => ctx.members[i].roles.includes(miss.role))) score -= miss.penalty;
   if ((kind === 'hazard' || kind === 'trap') && idx.some((i) => ctx.members[i].elf)) score += 1;
   if (idx.some((i) => ctx.members[i].partner && idx.some((j) => ctx.members[j].id === ctx.members[i].partner))) score += 1;
   score -= COND_PENALTY * uncountered(ctx, s);
@@ -110,7 +114,7 @@ function margin(ctx: Ctx, s: State, kind: StageKind): number {
   if (o.tutorial) return 100;
   if (o.scale === 'odd') return 3;
   if (kind === 'rest') return 100;
-  return partyScore(ctx, s, kind) - difficulty(o.tier) - (kind === 'boss' ? BOSS_EXTRA : 0);
+  return partyScore(ctx, s, kind) - difficulty(o.tier) + (o.scale === 'odyssey' ? EASE.odyssey : o.major ? EASE.major(o.tier) : EASE.solo(o.tier)) - (kind === 'boss' ? BOSS_EXTRA : 0);
 }
 
 /** One member's chances of no wound, or a trivial, minor or major one, at a stage. Healers in the party soften them. */
@@ -151,7 +155,7 @@ function stageLoot(ctx: Ctx, kind: StageKind, outcome: Outcome, r?: Rng): Loot {
     return out;
   }
   if (kind === 'rest' || outcome === 'fail') return emptyLoot();
-  const t = o.tier - 1, k = (outcome === 'strain' ? 0.75 : 1) * STANCES[ctx.stance].loot * ctx.lootMult;
+  const t = o.tier - 1, k = (outcome === 'strain' ? 0.75 : 1) * STANCES[ctx.stance].loot * ctx.lootMult * (o.major ? MAJOR.loot : 1);
   const gold = (base: number) => base * k * ctx.goldMult;
   const mat = (base: number) => base * k * ctx.matMult;
   if (o.kind === 'gold') return { gold: gold(STAGE_GOLD[t]) };
@@ -194,13 +198,13 @@ function outingXp(ctx: Ctx, outcomes: Outcome[]): number {
   if (o.scale === 'odd') return (o.xp ?? 0) * (outcomes[0] === 'clear' ? 1 : outcomes[0] === 'strain' ? 0.6 : 0.2) * ctx.xpMult;
   const checks = o.stages.filter((s) => s.kind !== 'rest').length;
   const cleared = outcomes.filter((x, i) => x !== 'fail' && o.stages[i].kind !== 'rest').length;
-  return xpFor(o.tier) * (cleared / checks) * (ctx.stance === 'bold' ? BOLD_XP : 1) * (o.scale === 'odyssey' ? ODYSSEY_XP : 1) * ctx.xpMult;
+  return xpFor(o.tier) * (cleared / checks) * (ctx.stance === 'bold' ? BOLD_XP : 1) * (o.scale === 'odyssey' ? ODYSSEY_XP : o.major ? MAJOR.xp : 1) * ctx.xpMult;
 }
 
 /** Renown an outing earns from how its stages went (see RENOWN): a share for every check passed, as much again when flawless. */
-export function outingRenown(offer: Pick<Offer, 'scale' | 'tier' | 'stages'>, outcomes: Outcome[]): number {
+export function outingRenown(offer: Pick<Offer, 'scale' | 'tier' | 'stages' | 'major'>, outcomes: Outcome[]): number {
   if (offer.scale === 'odd') return 0;
-  const worth = offer.scale === 'odyssey' ? RENOWN.odyssey * offer.tier : offer.tier * offer.tier;
+  const worth = offer.scale === 'odyssey' ? RENOWN.odyssey * offer.tier : offer.tier * offer.tier * (offer.major ? MAJOR.renown : 1);
   const checks = offer.stages.filter((s) => s.kind !== 'rest').length;
   const passed = outcomes.filter((x, i) => x !== 'fail' && offer.stages[i].kind !== 'rest').length;
   if (!passed || !checks) return 0;

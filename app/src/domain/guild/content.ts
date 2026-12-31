@@ -115,10 +115,17 @@ export const STAGE_NAME: Record<StageKind, string> = { combat: 'Fight', hazard: 
 export const stageCount = (tier: number) => 2 + tier;
 /** What a typical party at the middle of a tier's level band brings to a check. */
 export const difficulty = (tier: number) => 5.6 * tier + 0.25;
+/** What comes off the difficulty, because parties are small: most for an ordinary expedition, sized for one adventurer with nobody to lean on. */
+export const EASE = { solo: (tier: number) => 0.75 + 0.35 * tier, major: (tier: number) => 0.25 * tier, odyssey: 2 };
 export const BOSS_EXTRA = 2;
 /** Levels that suit each tier. */
 export const tierLevels = (tier: number): [number, number] => [4 * tier - 3, 4 * tier];
-export const tierPhases = (tier: number): [number, number] => [[2, 4], [4, 8], [6, 12], [9, 18], [12, 24]][tier - 1] as [number, number];
+/** Phases (real hours) an ordinary expedition takes. */
+export const tierPhases = (tier: number): [number, number] => [[1, 1], [1, 2], [2, 4], [3, 6], [4, 8]][tier - 1] as [number, number];
+/** Ordinary expeditions are for one, with room for a second. */
+export const SOLO_PARTY: [number, number] = [1, 2];
+/** Major expeditions need a group. They take longer and pay a good deal more; the board offers them from Guild Hall 2. */
+export const MAJOR = { hall: 2, chance: 0.25, party: (tier: number): [number, number] => (tier >= 3 ? [3, 4] : [2, 4]), duration: 1.5, loot: 2, xp: 1.5, renown: 2 };
 
 export type Stance = 'cautious' | 'steady' | 'bold';
 export const STANCES: Record<Stance, { name: string; duration: number; fatigue: number; loot: number; injury: number; turnBackAt: number; text: string }> = {
@@ -134,6 +141,11 @@ export const SIZE_BONUS = 0.5;
 export const MISSING_ROLE: Partial<Record<StageKind, { role: Role; penalty: number }>> = {
   combat: { role: 'tank', penalty: 2 }, boss: { role: 'tank', penalty: 2 }, hazard: { role: 'scout', penalty: 2 }, trap: { role: 'scout', penalty: 3 },
 };
+/** On an ordinary expedition no role is missed; instead someone suited to the check helps, and nobody suited hurts. */
+export const SOLO_FIT: Record<Exclude<StageKind, 'rest'>, Role[]> = {
+  combat: ['tank', 'dps'], boss: ['tank', 'dps'], hazard: ['scout', 'healer'], trap: ['scout'], endurance: ['tank', 'healer'],
+};
+export const SOLO_FIT_BONUS = 1;
 export const ROLE_WEIGHT: Record<Exclude<StageKind, 'rest'>, Record<Role, number>> = {
   combat: { tank: 1.2, dps: 1.2, healer: 0.6, scout: 0.6 },
   boss: { tank: 1.2, dps: 1.3, healer: 0.7, scout: 0.5 },
@@ -148,9 +160,9 @@ export const OFFER_KIND: Record<LootKind, { name: string; icon: IconName }> = {
   gold: { name: 'Gold', icon: 'coins' }, materials: { name: 'Materials', icon: 'pickaxe' }, alchemy: { name: 'Alchemy', icon: 'flame' }, items: { name: 'Gear', icon: 'shield' },
 };
 /** Gold per cleared stage of a gold expedition; other kinds bring a fifth. The boss chest is worth two stages. */
-export const STAGE_GOLD = [5, 10, 18, 28, 40];
-export const STAGE_MATERIALS = [6, 12, 20, 30, 45];
-export const STAGE_HERBS = [3, 6, 10, 15, 22];
+export const STAGE_GOLD = [3, 3, 5, 7, 10];
+export const STAGE_MATERIALS = [5, 7, 10, 14, 19];
+export const STAGE_HERBS = [2, 4, 6, 8, 11];
 export const xpFor = (tier: number) => 10 * tier * tier;
 export const BOLD_XP = 1.5;
 export const ODYSSEY_XP = 1.5;
@@ -258,11 +270,11 @@ export const REGION_ORDER: RegionId[] = ['hearth', 'mire', 'frost', 'dusk', 'sun
 /** Liberating a region: expeditions there are shorter and richer, and the guild gets an outpost. */
 export const LIBERATED = { duration: 0.85, loot: 1.1, renown: 200 };
 /**
- * Renown from going out. Every expedition and odyssey earns its worth (tier² for an expedition, 10 × tier for an odyssey)
- * times the share of its checks the party passed, at least 1 if they passed any; a flawless run (every stage, no failure)
+ * Renown from going out. Every expedition and odyssey earns its worth (tier² for an expedition, twice that for a major one, 20 × tier for an odyssey)
+ * times half the share of its checks the party passed, at least 1 if they passed any; a flawless run (every stage, no failure)
  * earns as much again on top.
  */
-export const RENOWN = { share: 1, flawless: 1, odyssey: 10 };
+export const RENOWN = { share: 0.5, flawless: 0.5, odyssey: 20 };
 /** Saves before renown came from every outing counted it in half-size units; they are doubled once on load. */
 export const RENOWN_UNIT = 2;
 
@@ -272,7 +284,7 @@ export const PHASE_EFFECT = [
   { name: 'Evening', text: '+10% loot, but it will be dark.', duration: 1, loot: 1.1, dark: true },
 ] as const;
 
-export const ODYSSEY = { legs: [4, 6] as [number, number], phases: [48, 144] as [number, number], party: [4, 6] as [number, number], hall: 3, expires: 96 };
+export const ODYSSEY = { legs: [4, 6] as [number, number], phases: [16, 48] as [number, number], party: [3, 4] as [number, number], hall: 3, expires: 96 };
 export const RECOVERY_EXPIRES = 48;
 
 // ── Gear and potions ─────────────────────────────────────────
@@ -338,9 +350,9 @@ const B = (d: BuildingDef) => d;
 export const BUILDINGS: Record<BuildingId, BuildingDef> = {
   hall: B({ id: 'hall', name: 'Guild Hall', icon: 'crown', blurb: 'The heart of the guild. Its level unlocks everything else.', base: { gold: 0, phases: 0 }, hall: 1, workers: 0, values: [], unit: '', permanent: true }),
   tavern: B({ id: 'tavern', name: 'Tavern', icon: 'beer', blurb: 'Where new adventurers turn up.', base: { gold: 80, wood: 30, stone: 10, phases: 12 }, hall: 1, workers: 1, values: [2, 3, 4, 5, 6], unit: 'recruits at a time', happy: [1, 1, 2, 2, 3], staffable: true }),
-  lodge: B({ id: 'lodge', name: 'Adventurers’ Lodge', icon: 'users', blurb: 'Beds for the roster.', base: { gold: 120, wood: 40, stone: 20, phases: 12 }, hall: 1, workers: 1, values: [4, 6, 8, 10, 12], unit: 'adventurers on the roster' }),
-  home: B({ id: 'home', name: 'Housing', icon: 'home', blurb: 'Houses for the people who keep the guild running, and for retirees. Each level adds a street.', base: { gold: 50, wood: 30, stone: 10, phases: 6 }, hall: 1, workers: 0, values: [10, 18, 28, 38, 52, 66, 84, 102, 122, 144], unit: 'housing', free: true, permanent: true, grow: { cost: 1.5, time: 1.25 } }),
-  farm: B({ id: 'farm', name: 'Farms', icon: 'tree', blurb: 'The fields that feed everyone in town. Each level ploughs more of them.', base: { gold: 60, wood: 40, phases: 6 }, hall: 1, workers: 0, values: [12, 22, 36, 50, 68, 88, 112, 138, 168, 200], unit: 'food', free: true, permanent: true, grow: { cost: 1.5, time: 1.25 } }),
+  lodge: B({ id: 'lodge', name: 'Adventurers’ Lodge', icon: 'users', blurb: 'Beds for the roster.', base: { gold: 120, wood: 40, stone: 20, phases: 12 }, hall: 1, workers: 1, values: [3, 4, 5, 6, 8], unit: 'adventurers on the roster' }),
+  home: B({ id: 'home', name: 'Housing', icon: 'home', blurb: 'Houses for the people who keep the guild running, and for retirees. Each level adds a street.', base: { gold: 50, wood: 30, stone: 10, phases: 6 }, hall: 1, workers: 0, values: [20, 28, 38, 48, 62, 76, 94, 112, 132, 154], unit: 'housing', free: true, permanent: true, grow: { cost: 1.5, time: 1.25 } }),
+  farm: B({ id: 'farm', name: 'Farms', icon: 'tree', blurb: 'The fields that feed everyone in town. Each level ploughs more of them.', base: { gold: 60, wood: 40, phases: 6 }, hall: 1, workers: 0, values: [18, 28, 42, 56, 74, 94, 118, 144, 174, 206], unit: 'food', free: true, permanent: true, grow: { cost: 1.5, time: 1.25 } }),
   fishery: B({ id: 'fishery', name: 'Fishery', icon: 'fish', blurb: 'A little food from the river; needs only one hand.', base: { gold: 100, wood: 40, stone: 10, phases: 9 }, hall: 2, workers: 1, values: [4, 6, 8, 10, 12], unit: 'food', staffClass: ['ranger'], staffable: true }),
   forestry: B({ id: 'forestry', name: 'Forestry', icon: 'tree', blurb: 'Timber for building.', base: { gold: 100, wood: 20, stone: 20, phases: 9 }, hall: 1, workers: 2, values: [4, 6, 8, 10, 12], unit: 'wood per phase', staffClass: ['ranger'], staffable: true }),
   quarry: B({ id: 'quarry', name: 'Quarry', icon: 'pickaxe', blurb: 'Stone for building. Noisy and unloved.', base: { gold: 120, wood: 50, phases: 9 }, hall: 1, workers: 3, values: [3, 4, 6, 8, 10], unit: 'stone per phase', happy: [-1, -1, -1, -1, -1], staffClass: ['guardian', 'blademaster'], staffable: true }),
@@ -395,8 +407,16 @@ export const crewsFor = (hall: number) => 1 + (hall >= 3 ? 1 : 0) + (hall >= 6 ?
 export const maxOutFor = (hall: number, outposts: number) => 1 + Math.floor(hall / 2) + outposts;
 /** Gold from real life grows with the Hall: ×1.0 at level 1, ×2.35 at level 10. */
 export const realGoldMult = (hall: number) => 1 + 0.15 * (hall - 1);
+/** Everything that brings in food or materials. A guild starts with level 1 of each. */
+export const RESOURCE_BUILDINGS: BuildingId[] = ['farm', 'fishery', 'forestry', 'quarry', 'mine', 'herbs'];
 /** What a new guild starts with besides the Hall. Every other building starts at level 0. */
-export const STARTING_BUILDINGS: BuildingId[] = ['home', 'farm'];
+export const STARTING_BUILDINGS: BuildingId[] = ['home', ...RESOURCE_BUILDINGS];
+/** What the town supplies on its own, and the part of Housing and Farms, that carries those first buildings. */
+export const BASE_HAPPINESS = 4;
+export const BASE_ORDER = 3;
+export const STARTER_ROOM = { home: 10, farm: 6 };
+/** Beds in the Hall before there is a Lodge. */
+export const HALL_BEDS = 2;
 
 export const SEASON_COST: Record<number, Partial<Record<BuildingId, number>>> = {
   0: { farm: 0.8, herbs: 0.8 },
@@ -417,7 +437,7 @@ export const OUTPOST_SLOTS = 1;
 export const ROUTINE_ENTRIES: ReadonlySet<string> = new Set(['back', 'hurt', 'broke', 'season']);
 export const ROUTINE_KEEP_YEARS = 4;
 
-export const COUPLE_SHARED = 6;
+export const COUPLE_SHARED = 4;
 export const COUPLE_CHANCE = 0.15;
 export const CHILD_CHANCE = 0.2;
 export const MAX_CHILDREN = 3;

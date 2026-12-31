@@ -4,23 +4,26 @@ import { BUILDINGS, PHASE_MS, PHASES_PER_DAY, REGION_ORDER } from './content';
 import { makeAdventurer } from './adventurer';
 import { makeOdyssey } from './board';
 import {
-  advance, assignStaff, brew, build, buyMarket, condView, ctxFor, equip, found, forge, hire, payReal, refund, reforge, salvage, sell, send, sendProblem, setChampion, setHoliday,
+  advance, assignStaff, brew, build, buyMarket, condView, ctxFor, equip, forge, hire, payReal, refund, reforge, salvage, sell, send, sendProblem, setChampion, setHoliday,
   upgrade, upgradeGuild, awardStreak, unequip,
 } from './engine';
 import { births, comeOfAge, pairUp, records } from './legacy';
 import { odds, oddsRange } from './resolve';
 import { rngFor } from './rng';
 import { bld, buildProblem, capacity, costOf, hallLevel, production, rosterLimit, staffMult, storageCap } from './town';
+import { foundTrio } from './testkit';
 import type { Guild, Item } from './types';
 
 const NOW = Date.UTC(2026, 10, 5, 12);
 const F = { name: 'T', town: 'Testwick', charter: 'builders' as CharterId, crestSeed: 1, seed: 42 };
 const fresh = (charter: CharterId = 'martial', seed = 42): Guild => {
-  const g = found({ ...F, charter, seed }, NOW);
+  const g = foundTrio({ ...F, charter, seed }, NOW);
   const r = setChampion(g, g.adventurers[0].id);
   if (!r.ok) throw new Error(r.reason);
   return r.guild;
 };
+/** Without a building the town starts with, to build it again. */
+const without = (g: Guild, type: string): Guild => ({ ...g, buildings: g.buildings.filter((b) => b.type !== type) });
 const rich = (g: Guild): Guild => ({ ...g, gold: 99999, renown: 9999, stock: { wood: 99999, stone: 99999, iron: 99999, herbs: 99999 } });
 const at = (g: Guild, hours: number) => advance(g, NOW + hours * PHASE_MS).guild;
 const must = <T extends { ok: boolean }>(r: T): Extract<T, { ok: true }> => { if (!r.ok) throw new Error((r as unknown as { reason: string }).reason); return r as Extract<T, { ok: true }>; };
@@ -29,15 +32,15 @@ const item = (id: string, patch: Partial<Item> = {}): Item => ({ id, name: 'Test
 describe('the starting town', () => {
   it('supplies enough for everyone it starts with', () => {
     const c = capacity(fresh());
-    expect(c.food).toEqual({ supply: 12, demand: 3 });
-    expect(c.housing).toEqual({ supply: 10, demand: 0 });
-    expect(c.happiness.supply).toBe(2);
+    expect(c.food).toEqual({ supply: 22, demand: 13 });
+    expect(c.housing).toEqual({ supply: 20, demand: 10 });
+    expect(c.happiness.supply).toBeGreaterThanOrEqual(c.happiness.demand);
   });
 });
 
 describe('building', () => {
   it('takes gold, materials and time, then produces', () => {
-    let g = fresh();
+    let g = without(fresh(), 'forestry');
     const c = costOf(g, 'forestry', 1);
     g = must(build(g, 'forestry')).guild;
     expect(g.gold).toBe(150 - c.gold);
@@ -51,17 +54,17 @@ describe('building', () => {
   });
 
   it('needs one crew per project and a high enough Guild Hall', () => {
-    const g = rich(fresh());
+    const g = without(without(rich(fresh()), 'forestry'), 'quarry');
     expect(buildProblem(g, 'smithy')).toMatch(/Guild Hall level 3/);
     const one = must(build(g, 'forestry')).guild;
     expect(buildProblem(one, 'quarry')).toMatch(/crew/);
   });
 
   it('can always raise Housing and Farms, one level per Guild Hall level, so the town never locks', () => {
-    let g = rich(fresh());
+    let g = without(rich(fresh()), 'forestry');
     g = { ...g, buildings: g.buildings.map((b) => (b.type === 'hall' ? { ...b, level: 2 } : b)) };
     // Pile on workers until housing is far over.
-    for (let i = 0; i < 4; i++) g.buildings.push({ id: 'q' + i, type: 'quarry', level: 1 });
+    for (let i = 0; i < 6; i++) g.buildings.push({ id: 'q' + i, type: 'quarry', level: 1 });
     expect(capacity(g).housing.supply).toBeLessThan(capacity(g).housing.demand);
     expect(buildProblem(g, 'forestry')).toMatch(/Not enough (food|housing|happiness)/);
     const home = bld(g, 'home')!, farm = bld(g, 'farm')!;
@@ -180,7 +183,7 @@ describe('gear', () => {
       g.armoury.push(item('w1', { wear: 1 }));
       const offer = g.board.find((o) => o.scale === 'expedition' && o.needs.length === 0 && o.tier === 1);
       if (!offer) continue;
-      const party = g.adventurers.map((x) => x.id);
+      const party = g.adventurers.slice(0, 2).map((x) => x.id);
       const sent = send(g, offer.id, party, 'cautious');
       if (!sent.ok) continue;
       g = sent.guild;
@@ -221,7 +224,7 @@ describe('gear', () => {
 
 describe('staff', () => {
   it('lets retirees work in a building, doubling the bonus for the right class', () => {
-    let g = fresh();
+    let g = without(fresh(), 'forestry');
     g.buildings.push({ id: 'f1', type: 'forestry', level: 2 });
     const a = makeAdventurer(rngFor(1, 1), 'r1', 0, { cls: 'ranger', level: 10 });
     g.adventurers.push({ ...a, state: 'retired' });
@@ -341,7 +344,8 @@ describe('odysseys and regions', () => {
     expect(o.stages.length).toBeGreaterThan(8);
     expect(o.stages[o.stages.length - 1].kind).toBe('boss');
     expect(o.needs).toEqual(['tank', 'healer']);
-    expect(o.phases).toBeGreaterThanOrEqual(48);
+    expect(o.phases).toBeGreaterThanOrEqual(16);
+    expect(o.phases).toBeLessThanOrEqual(48);
     const party = g.adventurers.map((a) => a.id);
     const { ctx } = ctxFor(g, { ...o, minParty: 1, conditions: [] }, party, 'steady');
     const one = odds(ctx), two = odds(ctx);
@@ -441,6 +445,6 @@ describe('saves from before the town', () => {
     expect(up.buildings.map((b) => b.type)).toContain('hall');
     expect(up.regions.mire).toEqual({ liberated: false, stones: 0 });
     expect(up.adventurers[0].gear).toEqual({});
-    expect(rosterLimit(up)).toBe(3);
+    expect(rosterLimit(up)).toBe(2);
   });
 });

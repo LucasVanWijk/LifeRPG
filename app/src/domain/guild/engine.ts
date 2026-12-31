@@ -6,7 +6,7 @@ import {
   hireFee, insurance, LAST_JOB_PENALTY, LIBERATED, MARKET_SIZE, MONUMENT, NOTICE_FEE, ODD_JOBS_ON_BOARD, ODYSSEY, PATROL_YIELD, PHASE_EFFECT, PHASE_MS, PHASES_PER_DAY,
   PHASES_PER_YEAR, POTIONS, POTIONS_PER_ADVENTURER, PRACTICE_PER_POINT, PURSE_SHARE, RACES, RECRUIT_STAY_DAYS, REGION_ORDER, REGIONS, RENOWN_UNIT, REST_MULT, SCARS,
   SELL_PRICE, SLOTS, SPOIL_PHASES, START_GOLD, START_STOCK, STANCES, STARTING_BUILDINGS, STOCK_KEYS, STREAK_MILESTONES, TAVERN_REFRESH_DAYS, TRAIN_XP, WEEK_DAYS,
-  WORK_CREW_BONUS, WORK_CREW_MAX, realGoldMult, STONE_LEVEL, GRADE_DURABILITY,
+  WORK_CREW_BONUS, WORK_CREW_MAX, realGoldMult, STONE_LEVEL, GRADE_DURABILITY, MAJOR, RESOURCE_BUILDINGS, STARTER_ROOM,
 } from './content';
 import { addXp, canGoOut, dayOfPhase, hasRole, isActive, makeAdventurer, phaseAt } from './adventurer';
 import { backstory, pickTraits } from './traits';
@@ -47,8 +47,23 @@ export interface Founding { name: string; town: string; charter: CharterId; cres
 
 const emptyRegions = () => Object.fromEntries(REGION_ORDER.map((r) => [r, { liberated: false, stones: 0 }])) as Guild['regions'];
 
-/** A new guild with three free starting adventurers (a Tank, a Healer and a DPS); pick a Champion next. */
-export function found(f: Founding, now: number): Guild {
+/** The three who offer to found the guild with you (a Tank, a Healer and a DPS); one of them is chosen. */
+export function starters(seed: number): Adventurer[] {
+  const dps: ClassId = rngFor(seed, 'starter-dps').pick(['ranger', 'arcanist', 'blademaster'] as ClassId[]);
+  return (['guardian', 'cleric', dps] as ClassId[]).map((cls, i) => {
+    const a = makeAdventurer(rngFor(seed, 'starter', i), 'starter' + i, 0, { cls });
+    // For a while they are the whole guild, so they are never without promise nor close to retiring.
+    const more = Math.max(0, STARTER_CAREER - a.career);
+    return { ...a, talent: Math.max(3, a.talent), career: a.career + more, retirePhase: a.retirePhase + more * PHASES_PER_YEAR };
+  });
+}
+const STARTER_CAREER = 8;
+
+/** The rules a save was last brought up to (see upgradeGuild). 2: one starting adventurer, expeditions for one or two, resource buildings from the start. */
+const RULES = 2;
+
+/** A new guild with one free starting adventurer (see `starters`); make them Champion next. */
+export function found(f: Founding, now: number, starter = 0): Guild {
   const g: Guild = {
     name: f.name, town: f.town, charter: f.charter, crestSeed: f.crestSeed, seed: f.seed, founded: now, t: 0, holiday: null,
     gold: START_GOLD, renown: 0, bankedXp: 0, stock: { ...START_STOCK }, buildings: [], construction: [], adventurers: [], championId: null,
@@ -59,10 +74,8 @@ export function found(f: Founding, now: number): Guild {
   for (const type of ['hall', ...STARTING_BUILDINGS] as BuildingId[]) g.buildings.push({ id: nextId(g, 'b'), type, level: 1 });
   g.layout = 3;
   g.renownUnit = RENOWN_UNIT;
-  const dps: ClassId = rngFor(f.seed, 'starter-dps').pick(['ranger', 'arcanist', 'blademaster'] as ClassId[]);
-  (['guardian', 'cleric', dps] as ClassId[]).forEach((cls, i) => {
-    g.adventurers.push(makeAdventurer(rngFor(f.seed, 'starter', i), nextId(g, 'a'), 0, { cls }));
-  });
+  g.rules = RULES;
+  g.adventurers.push({ ...starters(f.seed)[starter], id: nextId(g, 'a') });
   g.board.push(tutorialJob(nextId(g, 'o')));
   phaseTick(g, 0);
   log(g, { k: 'found', t: f.name });
@@ -94,7 +107,7 @@ export function upgradeGuild(raw: Guild): Guild {
       const mine = g.buildings.filter((x) => x.type === t);
       const had = mine.reduce((n, b) => n + (OLD[t][b.level - 1] ?? 0), 0);
       const vals = BUILDINGS[t].values;
-      const level = Math.max(1, vals.findIndex((v) => v >= had) + 1 || vals.length);
+      const level = Math.max(1, vals.findIndex((v) => v - STARTER_ROOM[t] >= had) + 1 || vals.length);
       g.buildings = g.buildings.filter((x) => x.type !== t);
       g.buildings.push({ id: mine[0]?.id ?? nextId(g, 'b'), type: t, level });
       g.construction = g.construction.filter((c) => c.type !== t);
@@ -127,6 +140,18 @@ export function upgradeGuild(raw: Guild): Guild {
   for (const r of g.recruits) { if (!r.adv.traitIds?.length) { const rr = rngFor(g.seed, 'traits', r.adv.id); r.adv.traitIds = pickTraits(rr); r.adv.backstory = backstory(rr, r.adv.race, r.adv.traitIds); }
     if (!r.adv.conviction) { const rr = rngFor(g.seed, 'vow', r.adv.id); r.adv.conviction = pickConviction(rr); r.adv.vow = makeVow(rr, r.adv.level); }
     r.adv.gear ??= {}; r.adv.autoBuy ??= true; r.adv.staffAt ??= null; r.adv.shared ??= {}; r.adv.clears5 ??= 0; r.adv.liberated ??= 0; }
+  if ((g.rules ?? 1) < 2) {
+    // Every resource building the town lacks is there at level 1; one that was going up is finished.
+    for (const type of RESOURCE_BUILDINGS) if (!g.buildings.some((b) => b.type === type)) {
+      g.construction = g.construction.filter((c) => c.type !== type);
+      g.buildings.push({ id: nextId(g, 'b'), type, level: 1 });
+    }
+    // Expeditions posted for larger parties make way for new ones. Those already out finish as they were.
+    g.board = g.board.filter((o) => o.scale === 'odd' || o.recover);
+    for (const o of g.board) if (o.recover) { o.minParty = 1; o.maxParty = 3; }
+    fillBoard(g, dayOf(g.t), 0);
+    g.rules = RULES;
+  }
   return g;
 }
 
@@ -255,18 +280,7 @@ function phaseTick(g: Guild, p: number) {
 
   // A new day.
   g.board = g.board.filter((o) => o.scale === 'odd' || o.expires > p);
-  const regions = REGION_ORDER.filter((_, i) => i <= levelOf(g, 'cartographer'));
-  const open = g.board.filter((o) => o.scale === 'expedition' && !o.recover).length;
-  for (let i = open; i < boardSize(g, patrolling); i++) {
-    g.board.push(makeExpedition(rngFor(g.seed, 'board', day, i), nextId(g, 'o'), day, { maxTier: tierLimit(g), regions }));
-  }
-  if (hallLevel(g) >= ODYSSEY.hall) {
-    for (const r of regions) {
-      const lair = REGIONS[r].lair;
-      if (!lair || g.regions[r].liberated || g.board.some((o) => o.scale === 'odyssey' && o.region === r) || g.outings.some((o) => !o.done && o.offer.scale === 'odyssey' && o.offer.region === r)) continue;
-      g.board.push(makeOdyssey(rngFor(g.seed, 'odyssey', day, r), nextId(g, 'o'), r, day));
-    }
-  }
+  fillBoard(g, day, patrolling);
   g.recruits = g.recruits.filter((r) => r.leaves > p);
   // Once a week, strangers come to town and pay a little for what it offers.
   if (day % WEEK_DAYS === 0) {
@@ -289,6 +303,22 @@ function phaseTick(g: Guild, p: number) {
     births(g, p, year);
     kin(g, p, year);
     if ((year - 1) % ERA_YEARS === 0 && year > 1) closeEra(g, year - 1);
+  }
+}
+
+/** Posts expeditions until the board is full, and the lairs that can be reached. */
+function fillBoard(g: Guild, day: number, patrolling: number) {
+  const regions = REGION_ORDER.filter((_, i) => i <= levelOf(g, 'cartographer'));
+  const open = g.board.filter((o) => o.scale === 'expedition' && !o.recover).length;
+  for (let i = open; i < boardSize(g, patrolling); i++) {
+    g.board.push(makeExpedition(rngFor(g.seed, 'board', day, i), nextId(g, 'o'), day, { maxTier: tierLimit(g), regions, majors: hallLevel(g) >= MAJOR.hall }));
+  }
+  if (hallLevel(g) >= ODYSSEY.hall) {
+    for (const r of regions) {
+      const lair = REGIONS[r].lair;
+      if (!lair || g.regions[r].liberated || g.board.some((o) => o.scale === 'odyssey' && o.region === r) || g.outings.some((o) => !o.done && o.offer.scale === 'odyssey' && o.offer.region === r)) continue;
+      g.board.push(makeOdyssey(rngFor(g.seed, 'odyssey', day, r), nextId(g, 'o'), r, day));
+    }
   }
 }
 

@@ -125,6 +125,8 @@ export interface Offer {
   minutes?: number;
   minParty: number;
   maxParty: number;
+  /** A major expedition: needs a group, takes longer and pays more. */
+  major?: boolean;
   needs: Role[];
   conditions: { id: ConditionId; hidden: boolean }[];
   stages: StagePlan[];
@@ -271,6 +273,8 @@ export interface Guild {
   visitorTotals?: { people: number; gold: number };
   /** Which town layout the save is on (3: one of every building, Housing and Farms included). */
   layout?: number;
+  /** Which set of rules the save was last brought up to. */
+  rules?: number;
   /** The size of a point of renown the save counts in (see RENOWN_UNIT); older saves are 1. */
   renownUnit?: number;
 }

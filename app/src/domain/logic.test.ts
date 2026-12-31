@@ -5,7 +5,8 @@ import { migrate } from './migrate';
 import type { Data, Habit, Quest } from './model';
 import { emptyData, habitReward, reward } from './model';
 import { sampleData } from './sample';
-import { found, setChampion } from './guild/engine';
+import { setChampion } from './guild/engine';
+import { foundTrio as found } from './guild/testkit';
 import { RACES, xpToNext } from './guild/content';
 
 const founding = { name: 'Test Company', town: 'Testwick', charter: 'martial' as const, crestSeed: 1, seed: 42 };

@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import type { ClassId } from '../domain/guild/content';
 import {
-  CLASS_IDS, CLASSES, CONDITIONS, NOTICE_FEE, OFFER_KIND, RACES, REGIONS, STAGE_ICON, STOCK_NAME, TIER_HALL, tierLevels,
+  MAJOR, CLASS_IDS, CLASSES, CONDITIONS, NOTICE_FEE, OFFER_KIND, RACES, REGIONS, STAGE_ICON, STOCK_NAME, TIER_HALL, tierLevels,
 } from '../domain/guild/content';
 import { ageYears, clockLabel, fullName, phaseAt, ratingShown, realDuration } from '../domain/guild/adventurer';
 import { offerMinutes } from '../domain/guild/board';
@@ -160,7 +160,7 @@ export function OfferMeta({ o, g }: { o: Offer; g?: GuildT }) {
   return (
     <>
       <span className="meta" style={{ marginTop: 0 }}>
-        {o.scale === 'odd' ? <span>Odd job</span> : <span>{o.scale === 'odyssey' ? 'Odyssey' : 'Tier ' + o.tier + ' · levels ' + tierLevels(o.tier).join('–')}</span>}
+        {o.scale === 'odd' ? <span>Odd job</span> : <span>{o.scale === 'odyssey' ? 'Odyssey' : (o.major ? 'Major · tier ' : 'Tier ') + o.tier + ' · levels ' + tierLevels(o.tier).join('–')}</span>}
         {o.scale !== 'odd' && <span>{REGIONS[o.region].name}</span>}
         <span className="tnum">{mins < 60 ? mins + ' min' : mins >= 24 * 60 ? Math.round(mins / 60 / 24 * 10) / 10 + ' days' : Math.round(mins / 6) / 10 + ' h'}</span>
         <span className="tnum">{o.minParty === o.maxParty ? o.minParty : o.minParty + '–' + o.maxParty} {o.maxParty === 1 ? 'adventurer' : 'adventurers'}</span>
@@ -209,13 +209,14 @@ function Board({ g }: { g: GuildT }) {
   const phase = phaseAt(g.t);
   const odd = g.board.filter((o) => o.scale === 'odd').sort((a, b) => Number(!!b.tutorial) - Number(!!a.tutorial));
   const rec = g.board.filter((o) => o.recover);
-  const exp = g.board.filter((o) => o.scale === 'expedition' && !o.recover).sort((a, b) => a.tier - b.tier);
+  const all = g.board.filter((o) => o.scale === 'expedition' && !o.recover).sort((a, b) => a.tier - b.tier);
+  const exp = all.filter((o) => !o.major), major = all.filter((o) => o.major);
   const ody = g.board.filter((o) => o.scale === 'odyssey');
   const hall = hallLevel(g);
   const nextTier = tierLimit(g) < 5 ? tierLimit(g) + 1 : 0;
   return (
     <>
-      <Section title="Odd jobs" sub="Short and safe · new ones each phase">
+      <Section title="Odd jobs" sub="Short, little danger · new ones every hour">
         {odd.map((o) => <OfferCard key={o.id} o={o} g={g} phase={phase} />)}
         {!odd.length && <Empty>Nothing small going. New jobs come in every hour.</Empty>}
       </Section>
@@ -224,13 +225,17 @@ function Board({ g }: { g: GuildT }) {
           {rec.map((o) => <OfferCard key={o.id} o={o} g={g} phase={phase} />)}
         </Section>
       )}
-      <Section title="Expeditions" sub={expeditionsOut(g) + ' of ' + outLimit(g) + ' out · new ones each day'}>
+      <Section title="Expeditions" sub={expeditionsOut(g) + ' of ' + outLimit(g) + ' out · for one, or two'}>
         {exp.map((o) => <OfferCard key={o.id} o={o} g={g} phase={phase} />)}
-        {!exp.length && <Empty>The board is bare. New expeditions are posted every game day (3 hours).</Empty>}
+        {!exp.length && <Empty>Nothing for one adventurer right now. New expeditions are posted every game day (3 hours).</Empty>}
         {nextTier > 0 && <p className="muted" style={{ margin: '8px 0 0', fontSize: 12 }}>Tier {nextTier} expeditions open at Guild Hall level {TIER_HALL[nextTier - 1]} (yours is {hall}).</p>}
       </Section>
+      <Section title="Major expeditions" sub="For a group · more danger, double the loot">
+        {major.map((o) => <OfferCard key={o.id} o={o} g={g} phase={phase} />)}
+        {!major.length && <Empty>{hall < MAJOR.hall ? 'Nobody brings the big jobs to a guild this small. They come from Guild Hall level ' + MAJOR.hall + '.' : 'Nothing that needs a group today.'}</Empty>}
+      </Section>
       {(ody.length > 0 || hall >= 3) && (
-        <Section title="Odysseys" sub="Days long · the lair of a region">
+        <Section title="Odysseys" sub="A day or two · a group of three or four · the lair of a region">
           {ody.map((o) => <OfferCard key={o.id} o={o} g={g} phase={phase} />)}
           {!ody.length && <Empty>No lairs known. Odysseys need a Cartographer to chart a region beyond the Hearthlands, and a lair not yet freed.</Empty>}
         </Section>

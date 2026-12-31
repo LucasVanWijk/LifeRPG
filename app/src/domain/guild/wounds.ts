@@ -52,7 +52,7 @@ export const worst = (wounds: Pick<Wound, 'severity'>[]): Severity | null => SEV
 export const conditionFactor = (a: Pick<Adventurer, 'stamina' | 'fatigue' | 'wounds'>) => staminaFactor(a.stamina) * fatigueFactor(a.fatigue) * woundFactor(a.wounds ?? []);
 
 /** Chance of a wound per member per stage, by how the stage went, before everything that changes it. */
-export const WOUND_CHANCE: Record<Outcome, number> = { clear: 0.08, strain: 0.28, fail: 0.68 };
+export const WOUND_CHANCE: Record<Outcome, number> = { clear: 0.25, strain: 0.7, fail: 0.95 };
 /** Of the wounds that happen, the share that is trivial, minor and major. */
 export const SEVERITY_MIX: Record<Outcome, [number, number, number]> = { clear: [0.7, 0.28, 0.02], strain: [0.55, 0.35, 0.1], fail: [0.28, 0.45, 0.27] };
 /** A boss makes the worst wounds more likely. */

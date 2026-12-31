@@ -4,17 +4,18 @@ import { rosterLimit } from './town';
 import { addXp, makeAdventurer, role } from './adventurer';
 import { makeExpedition } from './board';
 import { woundStats } from './balance';
-import { advance, ctxFor, found, hire, payReal, refund, send, setChampion, upgradeGuild } from './engine';
+import { advance, ctxFor, found, hire, payReal, refund, send, setChampion, starters, upgradeGuild } from './engine';
 import { odds, outingRenown, resolve, snapshot } from './resolve';
 import { staminaCap } from './wounds';
 import { rngFor } from './rng';
 import { trimChronicle } from './util';
+import { foundTrio } from './testkit';
 import type { Guild, Offer, Outcome } from './types';
 
 const NOW = Date.UTC(2026, 10, 5, 12);
 const founding = { name: 'The Test Company', town: 'Testwick', charter: 'martial' as const, crestSeed: 1, seed: 42 };
 const fresh = () => {
-  const g = found(founding, NOW);
+  const g = foundTrio(founding, NOW);
   const r = setChampion(g, g.adventurers[0].id);
   if (!r.ok) throw new Error(r.reason);
   return r.guild;
@@ -22,9 +23,13 @@ const fresh = () => {
 const at = (g: Guild, hours: number) => advance(g, NOW + hours * PHASE_MS).guild;
 
 describe('founding', () => {
-  it('starts with a Tank, a Healer and a DPS, the tutorial job, and a full board and tavern', () => {
+  it('starts with the one adventurer chosen from a Tank, a Healer and a DPS, the tutorial job, and a full board and tavern', () => {
+    expect(starters(founding.seed).map(role)).toEqual(['tank', 'healer', 'dps']);
+    expect(found(founding, NOW, 2).adventurers.map(role)).toEqual(['dps']);
     const g = found(founding, NOW);
-    expect(g.adventurers.map(role)).toEqual(['tank', 'healer', 'dps']);
+    expect(g.adventurers.map(role)).toEqual(['tank']);
+    expect(g.adventurers[0].talent).toBeGreaterThanOrEqual(3);
+    expect(rosterLimit(g)).toBe(2);
     expect(g.board.filter((o) => o.tutorial)).toHaveLength(1);
     expect(g.board.filter((o) => o.scale === 'expedition')).toHaveLength(4);
     expect(g.board.filter((o) => o.scale === 'odd' && !o.tutorial).length).toBeGreaterThanOrEqual(2);
@@ -109,7 +114,7 @@ describe('outings', () => {
   });
 
   it('still applies a death recorded before wounds existed, pays insurance and clears the Champion', () => {
-    const base = found(founding, NOW);
+    const base = foundTrio(founding, NOW);
     const c = setChampion(base, base.adventurers[0].id);
     if (!c.ok) throw new Error(c.reason);
     const exp = c.guild.board.find((o) => o.scale === 'expedition' && o.needs.length === 0)!;
@@ -187,7 +192,7 @@ describe('outings', () => {
 describe('hiring', () => {
   it('costs the fee and respects the roster limit', () => {
     let g = fresh();
-    g = { ...g, gold: 10_000, buildings: [...g.buildings, { id: 'l', type: 'lodge', level: 1 }] };
+    g = { ...g, gold: 10_000, buildings: [...g.buildings, { id: 'l', type: 'lodge', level: 2 }] };
     const first = g.recruits[0];
     const r = hire(g, first.adv.id);
     expect(r.ok).toBe(true);
@@ -211,11 +216,11 @@ describe('renown', () => {
 
   it('comes from every expedition, in proportion to the checks passed, and a flawless run earns as much again', () => {
     const t3 = offer(3, ['combat', 'hazard', 'rest', 'trap', 'combat', 'boss']);
-    expect(outingRenown(t3, run('clear', 'strain', 'clear', 'clear', 'strain', 'clear'))).toBe(18);
-    expect(outingRenown(t3, run('clear', 'fail', 'clear', 'clear', 'clear', 'clear'))).toBe(7);
+    expect(outingRenown(t3, run('clear', 'strain', 'clear', 'clear', 'strain', 'clear'))).toBe(10);
+    expect(outingRenown(t3, run('clear', 'fail', 'clear', 'clear', 'clear', 'clear'))).toBe(4);
     expect(outingRenown(t3, run('fail', 'fail'))).toBe(0);
-    // Turned back at the trap, having passed one of the five checks (the third stage is a rest): a fifth of 9.
-    expect(outingRenown(t3, run('clear', 'fail', 'clear', 'fail'))).toBe(2);
+    // Turned back at the trap, having passed one of the five checks (the third stage is a rest): half a fifth of 9.
+    expect(outingRenown(t3, run('clear', 'fail', 'clear', 'fail'))).toBe(1);
   });
 
   it('gives a tier 1 expedition at least 1 for passing anything, and 2 for a flawless run', () => {
@@ -305,7 +310,7 @@ describe('real-life rewards', () => {
   });
 
   it('banks XP when there is no Champion and hands it to the next one', () => {
-    const g = found(founding, NOW);
+    const g = foundTrio(founding, NOW);
     const r = payReal(g, pay);
     expect(r.to).toBeNull();
     expect(r.guild.bankedXp).toBe(105);
@@ -325,10 +330,10 @@ describe('real-life rewards', () => {
 });
 
 describe('balance', () => {
-  it('wounds an easy outing a little, with a small chance of a major wound, and a dangerous one a lot', () => {
+  it('wounds someone on about half of the easy outings, with a small chance of a major wound, and nearly always on a dangerous one', () => {
     const easy = woundStats('steady', 3, 0, 500, 7, 6);
-    expect(easy.any).toBeGreaterThan(0.2);
-    expect(easy.any).toBeLessThan(0.55);
+    expect(easy.any).toBeGreaterThan(0.4);
+    expect(easy.any).toBeLessThan(0.7);
     expect(easy.major).toBeGreaterThan(0.004);
     expect(easy.major).toBeLessThan(0.05);
     const hard = woundStats('steady', 2, 2, 500, 7);

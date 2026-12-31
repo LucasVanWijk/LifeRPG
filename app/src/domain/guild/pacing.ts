@@ -22,12 +22,12 @@ const AVG_HABIT = { xp: 10, gold: 3 };
 const ECONOMY: BuildingId[] = ['forestry', 'quarry', 'warehouse', 'mine', 'lodge', 'tavern'];
 
 function pickParty(g: Guild, offer: Offer): string[] | null {
-  const ready = g.adventurers.filter((a) => canGoOut(a) && a.state === 'active' && a.wounds.every((w) => w.severity !== 'major') && a.stamina >= 40).sort((a, b) => rating(b) - rating(a));
+  const ready = g.adventurers.filter((a) => canGoOut(a) && a.state === 'active' && a.wounds.every((w) => w.severity !== 'major') && a.stamina >= 50).sort((a, b) => rating(b) - rating(a));
   const need = (r: Role) => ready.find((a) => role(a) === r);
   const party: typeof ready = [];
   for (const r of offer.needs) { const a = need(r); if (!a) return null; party.push(a); }
-  for (const r of ['tank', 'healer'] as Role[]) if (offer.minParty >= 2 && !party.some((a) => role(a) === r)) { const a = need(r); if (a) party.push(a); }
-  for (const a of ready) { if (party.length >= Math.min(offer.maxParty, Math.max(offer.minParty, 4))) break; if (!party.includes(a)) party.push(a); }
+  for (const r of ['tank', 'healer'] as Role[]) if (offer.major && !party.some((a) => role(a) === r)) { const a = need(r); if (a) party.push(a); }
+  for (const a of ready) { if (party.length >= Math.min(offer.maxParty, offer.major ? 4 : 1)) break; if (!party.includes(a)) party.push(a); }
   return party.length >= offer.minParty ? party.map((a) => a.id) : null;
 }
 

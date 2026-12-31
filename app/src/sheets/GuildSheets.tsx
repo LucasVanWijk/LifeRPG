@@ -7,7 +7,7 @@ import {
 import { ageYears, canGoOut, fullName, phaseAt, rating, ratingShown, realDuration, rolesOf, shortClock, yearsLeft } from '../domain/guild/adventurer';
 import { TRAIT } from '../domain/guild/traits';
 import { CONVICTION, VOW_REWARD_TEXT, vowText } from '../domain/guild/vows';
-import { byId, ctxFor, departure, found, recoveryMult, sendProblem, treatCost, treatProblem } from '../domain/guild/engine';
+import { byId, ctxFor, departure, starters, recoveryMult, sendProblem, treatCost, treatProblem } from '../domain/guild/engine';
 import { conditionFactor, fatigueFloor, SEVERITY_NAME, SOURCE_NAME, staminaCap, worst } from '../domain/guild/wounds';
 import { oddsRange } from '../domain/guild/resolve';
 import { hash } from '../domain/guild/rng';
@@ -290,7 +290,7 @@ export function SendSheet({ id }: { id: string }) {
   const phase = phaseAt(g.t);
   const close = () => setUi({ offerSheet: null });
   const avail = g.adventurers.filter((a) => (a.state === 'active' || (a.state === 'retired' && offer?.scale !== 'odd' && !a.recalled)) && !a.awayOn);
-  const [party, setParty] = useState<string[]>(() => (offer ? avail.filter((a) => a.state === 'active' && canGoOut(a, phase)).sort((x, y) => rating(y) - rating(x)).slice(0, offer.minParty).map((a) => a.id) : []));
+  const [party, setParty] = useState<string[]>(() => (offer ? avail.filter((a) => a.state === 'active' && canGoOut(a, phase)).sort((x, y) => rating(y) * conditionFactor(y) - rating(x) * conditionFactor(x)).slice(0, offer.minParty).map((a) => a.id) : []));
   const [stance, setStance] = useState<Stance>('steady');
   const problem = offer ? sendProblem(g, offer, party) : 'Gone';
   const calc = useMemo(() => {
@@ -485,8 +485,8 @@ export function Founding() {
   const [crestSeed, setCrest] = useState(() => hash(seed, 'crest'));
   const [charter, setCharter] = useState<CharterId>('martial');
   const [step, setStep] = useState<1 | 2>(1);
-  const preview = useMemo(() => found({ name, town, charter, crestSeed, seed }, Date.now()), [seed]); // Only the seed shapes the starters.
-  const [champ, setChamp] = useState<string | null>(null);
+  const candidates = useMemo(() => starters(seed), [seed]);
+  const [champ, setChamp] = useState<number | null>(null);
   const box = { width: 'min(460px,100%)', maxHeight: '92vh', overflowY: 'auto' as const, display: 'flex', flexDirection: 'column' as const, gap: 12, padding: '24px 20px 18px', border: '1px solid color-mix(in srgb, var(--color-accent-800) 35%, transparent)', borderRadius: 'var(--radius-lg)', boxShadow: 'inset 0 0 0 5px var(--q-parch), inset 0 0 0 6px var(--color-accent-500), var(--shadow-lg)', background: 'var(--q-parch)' };
   return (
     <div className="modal" style={{ zIndex: 70 }}>
@@ -515,20 +515,20 @@ export function Founding() {
               ))}
               </div>
             </div>
-            <button className="btn btn-primary inked" disabled={!name.trim() || !town.trim()} onClick={() => setStep(2)} style={{ minHeight: 46, fontSize: 17 }}>Meet your first adventurers</button>
+            <button className="btn btn-primary inked" disabled={!name.trim() || !town.trim()} onClick={() => setStep(2)} style={{ minHeight: 46, fontSize: 17 }}>Meet your first adventurer</button>
             <button className="btn btn-ghost inked" onClick={restore.open} style={{ fontSize: 13 }}>Restore a backup instead</button>
             {restore.field}
           </>
         ) : (
           <>
             <span className="kicker">{name}</span>
-            <h2 id="found-title" style={{ fontSize: 26, lineHeight: 1.1 }}>Choose your Champion</h2>
+            <h2 id="found-title" style={{ fontSize: 26, lineHeight: 1.1 }}>Choose your first adventurer</h2>
             <p className="muted" style={{ margin: 0, fontSize: 14 }}>
-              Three adventurers signed on for free. Your Champion gets the XP from everything you do in real life, and can still go out on expeditions. You can switch any time they're at home.
+              Three answered, and you can take one; you can hire a second once you have the gold. They become your Champion, who gets the XP from everything you do in real life, and can still go out on expeditions.
             </p>
             <div className="choice-list">
-            {preview.adventurers.map((a) => (
-              <button key={a.id} className="opt-btn" aria-pressed={champ === a.id} onClick={() => setChamp(a.id)} style={{ gap: 12, alignItems: 'flex-start' }}>
+            {candidates.map((a, i) => (
+              <button key={a.id} className="opt-btn" aria-pressed={champ === i} onClick={() => setChamp(i)} style={{ gap: 12, alignItems: 'flex-start' }}>
                 <AdvCrest a={a} size={40} />
                 <span style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
                   <span className="heading" style={{ fontSize: 18 }}>{fullName(a)}</span>
@@ -542,7 +542,7 @@ export function Founding() {
             </div>
             <div className="two-col">
               <button className="btn btn-secondary" onClick={() => setStep(1)} style={{ minHeight: 46 }}>Back</button>
-              <button className="btn btn-primary inked" disabled={!champ} onClick={() => champ && actions.found({ name: name.trim(), town: town.trim(), charter, crestSeed, seed }, champ)} style={{ minHeight: 46 }}>Found the guild</button>
+              <button className="btn btn-primary inked" disabled={champ === null} onClick={() => champ !== null && actions.found({ name: name.trim(), town: town.trim(), charter, crestSeed, seed }, champ)} style={{ minHeight: 46 }}>Found the guild</button>
             </div>
           </>
         )}

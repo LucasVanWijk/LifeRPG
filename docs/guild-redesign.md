@@ -208,9 +208,10 @@ Removed: Hero XP, level, title and skill points. The Hero record shrinks to a pr
 
 | Scale | Duration (real) | Party | Risk | Typical reward |
 |---|---|---|---|---|
-| **Odd Job** ("rats in the cellar") | 20–40 minutes | 1–2 | No death; a small chance of injury | A little gold, materials, 5–15 XP |
-| **Expedition** (tiers 1–5) | 2–24 phases | 1–6 | As in 6.4 | The kind's main reward (6.2) |
-| **Odyssey** | 2–6 days (16–48 game days, 4–6 legs) | 4–6, needs Tank + Healer | High | Large rewards, a lot of renown, the regional lair boss and liberation (11) |
+| **Odd Job** ("rats in the cellar") | 20–40 minutes | 1 | No death; a small chance of injury | A little gold, materials, 5–15 XP |
+| **Expedition** (tiers 1–5) | 1–8 phases | 1–2 | As in 6.4 | The kind's main reward (6.2) |
+| **Major expedition** (from Guild Hall 2) | 1.5× as long | 2–4 (3–4 from tier 3), roles required | As in 6.4 | Twice the loot and renown, 1.5× the XP |
+| **Odyssey** | 16–48 hours (4–6 legs) | 3–4, needs Tank + Healer | High | Large rewards, a lot of renown, the regional lair boss and liberation (11) |
 
 - 2–3 odd jobs are on the board at a time, refreshed each phase. They don't use expedition slots.
 - The **first ever odd job** is a 10-minute tutorial with no risk, so your first session ends with a result.
@@ -353,9 +354,9 @@ The level values in the table are for levels 1 / 2 / 3 / 4 / 5. Workers rise by 
 |---|---|---|
 | **Guild Hall** | 10 levels; see 8.3 | 0 |
 | **Tavern** | Recruits 2/3/4/5/6, refreshed every 4 days. Happiness +1/1/2/2/3. | 1 |
-| **Adventurers' Lodge** | Roster limit 4/6/8/10/12 | 1 |
-| **Housing** (one, ten levels) | Housing 10/18/28/38/52/66/84/102/122/144. Always buildable; up to the Hall's level. | 0 |
-| **Farms** (one, ten levels) | Food 12/22/36/50/68/88/112/138/168/200. Always buildable; up to the Hall's level. | 0 |
+| **Adventurers' Lodge** | Roster limit 3/4/5/6/8 (2 without one) | 1 |
+| **Housing** (one, ten levels) | Housing 20/28/38/48/62/76/94/112/132/154. Always buildable; up to the Hall's level. | 0 |
+| **Farms** (one, ten levels) | Food 18/28/42/56/74/94/118/144/174/206. Always buildable; up to the Hall's level. | 0 |
 | **Fishery** | Food +4/6/8/10/12 | 1 |
 | **Forestry** | Wood 4/6/8/10/12 per phase (12–36 per game day) | 2 |
 | **Quarry** | Stone 3/4/6/8/10 per phase. −1 Happiness. | 3 |
@@ -423,7 +424,7 @@ At the welcome screen you:
 | Hospitaller | −20% death chance (the difference becomes injuries) |
 | Builders | −15% construction cost and time |
 
-You start with a Guild Hall, Housing and Farms at level 1; every other building, the Tavern and Adventurers' Lodge included, is at level 0 until you build it (until then one recruit waits at the Tavern and the roster holds 3). You have 150 gold, 50 wood and 30 stone. You also start with 3 free recruits (a Tank, a Healer and a DPS), pick your Champion, and the tutorial odd job is waiting on the board.
+You start with a Guild Hall, Housing and every resource building (Farms, Fishery, Forestry, Quarry, Mine, Herb Garden) at level 1; every other building, the Tavern and Adventurers' Lodge included, is at level 0 until you build it (until then one recruit waits at the Tavern and the roster holds 2). You have 150 gold, 50 wood and 30 stone. You choose one free adventurer from three (a Tank, a Healer and a DPS), who becomes your Champion, and the tutorial odd job is waiting on the board.
 
 ## 9. Legacy
 
@@ -665,9 +666,10 @@ The bottom tab **Adventure** becomes **Guild**, with a top segmented control:
 
 Where the build settled differently from the numbers above, or where the design was silent:
 
-- **Time and pacing.** A bot that plays the real engine (5 quests and 3 habits a day, a visit every 6 real hours, sensible builds) reaches Hall levels 2 to 10 on about days 6, 19, 42, 68, 102, 153, 215, 273 and 359 (mean of 4 seeds), within about 10% of the targets in 8.3 and inside the ±25% pacing test. Real life supplies at least half of all the guild's gold through Hall 6 on every seed, counting expeditions, visitors and pensions against it. Progress follows real-life effort: a thorough bot doing 15 quests and habits a day reaches Hall 10 around day 250, one doing 3 a day Hall 9 around day 330, and one doing none only Hall 5 or 6 in 420 days.
+- **Smaller roster (rules 2).** The guild starts with one adventurer and holds 2 to 8, where it first started with three and held up to 12. Ordinary expeditions are for one, or two, and need no role: whoever suits the kind of place does better instead. A quarter of the expeditions from Guild Hall 2 are *major* ones for a group. Outings take about a third of the time they did, and pay less gold and renown each because more of them fit in a day. Wounds are far more common: a stage that goes well hurts someone 25% of the time, a strained one 70% and a failed one 95% (8%, 28% and 68% before). Older saves are brought over once on load (`rules` in `upgradeGuild`): missing resource buildings appear at level 1, the board is reposted, outings under way finish as they were, and nobody is dismissed even when the roster is over its new limit.
+- **Time and pacing.** A bot that plays the real engine (5 quests and 3 habits a day, a visit every 6 real hours, sensible builds) reaches Hall levels 2 to 10 on about days 5, 15, 38, 62, 94, 125, 188, 241 and 330 (mean of 4 seeds), somewhat ahead of the targets in 8.3 in places (Hall 7 by about 23%) but inside the ±25% pacing test. Real life supplies at least half of all the guild's gold through Hall 6 on every seed, counting expeditions, visitors and pensions against it. Progress follows real-life effort: a thorough bot doing 15 quests and habits a day reaches Hall 10 around day 250, one doing 3 a day Hall 9 around day 330, and one doing none only Hall 5 or 6 in 420 days.
 - **Hall costs** are `HALL_STEPS` in `content.ts`. Gold, materials, renown and build time all rise from one level to the next (a test checks it); level 10 costs 25,000 gold, 4,800 wood and stone, 1,400 iron and 8,000 renown. Every step still fits the Warehouse you can have a level earlier. Late on, renown and gold gate the Hall together: expeditions earn the one, real life most of the other.
-- **Renown** comes from every expedition and odyssey, not only flawless ones. An outing is worth `tier²` (1, 4, 9, 16, 25), or `10 × tier` for an odyssey; it earns that worth times the share of its checks the party passed (at least 1 if they passed any), and a flawless run (every stage, no failure) earns as much again. A freed region gives 200 and a finished campaign 10, 20 or 40. The odds panel shows the expected renown and the report what was earned. When only flawless runs counted, renown was the one thing holding the Hall back from level 6 on, a tired party earned nothing, and a bot that checked in every 12 hours progressed faster than one checking in every 6. These numbers are twice the old unit; older saves have their renown doubled once on load (`renownUnit`).
+- **Renown** comes from every expedition and odyssey, not only flawless ones. An outing is worth `tier²` (1, 4, 9, 16, 25), twice that for a major expedition, or `20 × tier` for an odyssey; it earns that worth times half the share of its checks the party passed (at least 1 if they passed any), and a flawless run (every stage, no failure) earns as much again. A freed region gives 200 and a finished campaign 10, 20 or 40. The odds panel shows the expected renown and the report what was earned. When only flawless runs counted, renown was the one thing holding the Hall back from level 6 on, a tired party earned nothing, and a bot that checked in every 12 hours progressed faster than one checking in every 6. These numbers are twice the old unit; older saves have their renown doubled once on load (`renownUnit`).
 - **Retirees pile up.** With careers of 3 to 15 years, a roster of 12 produces about 40 retirees a year, living 10 to 80 years afterwards. By day 380 the bot housed 68. Housing, food and order demand is therefore the real late-game limit, which is the point of Housing, Farms and the Watch House, and why those two have ten levels.
 - **Death rates.** Measured over 300 simulated careers with conditions in play: careful play loses 31%, Bold play 67% (Bold's death multiplier is ×2.2). Stacking two risks loses far more.
 - **Conditions** cost 1.2 on every non-rest check for each one nobody in the party counters (by class, race or a trinket). Evening departures always add Darkness.

@@ -1,7 +1,7 @@
 // The town: what's built, what it supplies and demands, what it costs, and what it produces.
 import type { BuildingId, ClassId, RegionId, StockKey } from './content';
 import {
-  BUILDINGS, BUILDING_IDS, CLASSES, crewsFor, DAYS_PER_SEASON, DAYS_PER_YEAR, HALL_STEPS, LEGEND_CAP_PER_LEVEL, LEGEND_LEVEL, LEGEND_STAT,
+  BASE_HAPPINESS, BASE_ORDER, BUILDINGS, BUILDING_IDS, HALL_BEDS, CLASSES, crewsFor, DAYS_PER_SEASON, DAYS_PER_YEAR, HALL_STEPS, LEGEND_CAP_PER_LEVEL, LEGEND_LEVEL, LEGEND_STAT,
   hallFor, levelCap, MAX_HALL, maxLevel, maxOutFor, maxTierFor, OUTPOST_SLOTS, PHASES_PER_DAY, SEASON_COST, STONE_BONUS, STONE_MAX, workersFor,
 } from './content';
 import type { Building, Guild } from './types';
@@ -19,8 +19,8 @@ export const seasonIndex = (t: number) => Math.floor((dayOf(t) % DAYS_PER_YEAR) 
 /** A running count of seasons since founding, for things that refresh each season. */
 export const seasonCount = (t: number) => Math.floor(dayOf(t) / DAYS_PER_SEASON);
 
-/** Without a Lodge, a few cots in the Hall hold three. */
-export const rosterLimit = (g: Guild) => value(g, 'lodge') || 3;
+/** Without a Lodge, a few cots in the Hall hold two. */
+export const rosterLimit = (g: Guild) => value(g, 'lodge') || HALL_BEDS;
 export const storageCap = (g: Guild) => Math.max(150, value(g, 'warehouse'));
 export const outposts = (g: Guild) => Object.values(g.regions).filter((r) => r.liberated).length * OUTPOST_SLOTS;
 export const outLimit = (g: Guild) => maxOutFor(hallLevel(g), outposts(g));
@@ -54,7 +54,7 @@ export interface Cap { supply: number; demand: number }
 export interface Capacity { food: Cap; housing: Cap; happiness: Cap; order: Cap; workers: number; residents: number }
 
 export function capacity(g: Guild, buildings: Building[] = g.buildings): Capacity {
-  let workers = 0, food = 0, housing = 0, hap = 2, hapDemand = 0, order = 2;
+  let workers = 0, food = 0, housing = 0, hap = BASE_HAPPINESS, hapDemand = 0, order = BASE_ORDER;
   for (const b of buildings) {
     const d = BUILDINGS[b.type];
     workers += workersFor(d, b.level);

@@ -1,16 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { PHASE_MS } from './content';
 import { makeAdventurer } from './adventurer';
-import { advance, found, payReal, send, setChampion, upgradeGuild } from './engine';
+import { advance, payReal, send, setChampion, upgradeGuild } from './engine';
 import { pairUp } from './legacy';
 import { rngFor } from './rng';
 import { CONVICTIONS, fxFor, makeVow, VOW_REWARD, vowText } from './vows';
+import { foundTrio } from './testkit';
 import type { Guild } from './types';
 import type { Vow } from './vows';
 
 const NOW = Date.UTC(2026, 10, 5, 12);
 const fresh = (seed = 42): Guild => {
-  const g = found({ name: 'T', town: 'T', charter: 'martial', crestSeed: 1, seed }, NOW);
+  const g = foundTrio({ name: 'T', town: 'T', charter: 'martial', crestSeed: 1, seed }, NOW);
   const r = setChampion(g, g.adventurers[0].id);
   if (!r.ok) throw new Error(r.reason);
   return r.guild;
@@ -44,7 +45,7 @@ describe('convictions and vows', () => {
       g = withVow(g, lead.id, { kind: 'clears', target: 1, progress: 0 });
       const offer = g.board.find((o) => o.scale === 'expedition' && o.tier === 1 && o.needs.length === 0);
       if (!offer) continue;
-      const sent = send(g, offer.id, g.adventurers.map((a) => a.id), 'cautious');
+      const sent = send(g, offer.id, g.adventurers.slice(0, 2).map((a) => a.id), 'cautious');
       if (!sent.ok) continue;
       const o = sent.guild.outings[0];
       const clean = o.result.stages.length === offer.stages.length && o.result.stages.every((s) => s.outcome !== 'fail') && !o.result.stages.some((s) => s.died);

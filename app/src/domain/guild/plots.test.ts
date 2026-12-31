@@ -42,12 +42,12 @@ describe('the town layout', () => {
 });
 
 describe('one of each building', () => {
-  it('starts with the Hall, Housing and Farms; everything else is at level 0', () => {
+  it('starts with the Hall, Housing and every resource building; everything else is at level 0', () => {
     const g = fresh();
-    expect(g.buildings.map((b) => b.type).sort()).toEqual(['farm', 'hall', 'home']);
+    expect(g.buildings.map((b) => b.type).sort()).toEqual(['farm', 'fishery', 'forestry', 'hall', 'herbs', 'home', 'mine', 'quarry']);
     const m = mapModel(g);
     const empty = m.buildings.filter((b) => b.state === 'empty');
-    expect(empty).toHaveLength(BUILDING_IDS.length - 2);
+    expect(empty).toHaveLength(BUILDING_IDS.length - 7);
     expect(empty.every((b) => b.level === 0)).toBe(true);
     expect(m.buildings).toHaveLength(BUILDING_IDS.length + 1);
   });
@@ -71,7 +71,6 @@ describe('one of each building', () => {
 
   it('puts a building pulled down back to level 0 on its spot, but never Housing or Farms', () => {
     let g = fresh();
-    g = advance(must(build(g, 'forestry')).guild, NOW + 40 * PHASE_MS).guild;
     g = must(demolish(g, bld(g, 'forestry')!.id)).guild;
     expect(mapModel(g).buildings.find((b) => b.type === 'forestry')).toMatchObject({ state: 'empty', level: 0, id: 'type:forestry' });
     expect(demolish(g, bld(g, 'home')!.id).ok).toBe(false);
@@ -110,12 +109,12 @@ describe('Housing and Farms', () => {
 describe('the map model', () => {
   it('draws everything once, deterministically', () => {
     let g = fresh();
-    g = must(build(g, 'forestry')).guild;
+    g = must(build(g, 'tavern')).guild;
     const m = mapModel(g);
     const ids = m.buildings.map((b) => b.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(m.buildings.filter((b) => b.type === 'forestry')).toHaveLength(1);
-    expect(m.buildings.find((b) => b.type === 'forestry')!.state).toBe('building');
+    expect(m.buildings.filter((b) => b.type === 'tavern')).toHaveLength(1);
+    expect(m.buildings.find((b) => b.type === 'tavern')!.state).toBe('building');
     expect(JSON.stringify(mapModel(g))).toBe(JSON.stringify(m));
   });
 
