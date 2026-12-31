@@ -42,9 +42,9 @@ function useDrag() {
 }
 
 const zoneStyle = (light: string) => ({ '--zone-light': light }) as CSSProperties;
-// Busy quests (long title, steps, people, campaign…) get a wide note; simple ones a compact one.
+// Busy quests (long title, steps, people…) and those with a campaign, whose name sits between the XP and the gold, get a wide note; simple ones a compact one.
 const isWide = (q: Quest, hasDue: boolean, campaign?: string | null) =>
-  !!stepCount(q) || q.title.length + (hasDue ? 12 : 0) + (campaign ? 10 : 0) + (q.companions.length ? 10 : 0) > 50;
+  !!stepCount(q) || !!campaign || q.title.length + (hasDue ? 12 : 0) + (q.companions.length ? 10 : 0) > 50;
 /** Campaign keys hidden by the filter; '' stands for quests without a campaign. */
 /** The filter only applies while campaigns exist, so it can never hide quests with no way to show them. */
 const useHidden = () => { const { data, ui } = useStore(); return Object.keys(data.camps).length ? ui.hiddenCamps : []; };
@@ -112,13 +112,20 @@ function BoardNote({ q, wide, stretch = false, inPair = false, drag }: { q: Ques
         </div>
       )}
       <StepChecklist compact maxChars={wide ? 24 : 11} quest={q} onToggle={(sid) => actions.toggleStep(q.id, sid)} />
-      <div className="note-foot">
-        <span>+{v.xp} XP</span>
-        <span style={{ flex: 1, minWidth: 0, display: 'flex', justifyContent: 'center' }}>
-          {v.campaignName && <span className="camp-tag" title={v.campaignName}><Icon n="flag" size={10} /><span className="ellipsis">{v.campaignName}</span></span>}
-        </span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }} aria-label={v.gold + ' gold'}>+{v.gold}<span style={{ color: 'var(--color-accent-600)' }}><Icon n="coins" size={12} /></span></span>
-      </div>
+      <NoteFoot v={v} />
+    </div>
+  );
+}
+
+/** The bottom line of a note: XP, the campaign in the middle, gold. */
+function NoteFoot({ v }: { v: ReturnType<typeof questView> }) {
+  return (
+    <div className="note-foot">
+      <span>+{v.xp} XP</span>
+      <span style={{ flex: 1, minWidth: 0, display: 'flex', justifyContent: 'center' }}>
+        {v.campaignName && <span className="camp-tag" title={v.campaignName}><Icon n="flag" size={10} /><span className="ellipsis">{v.campaignName}</span></span>}
+      </span>
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }} aria-label={v.gold + ' gold'}>+{v.gold}<span style={{ color: 'var(--color-accent-600)' }}><Icon n="coins" size={12} /></span></span>
     </div>
   );
 }
@@ -243,13 +250,9 @@ function MobileZone({ zone }: { zone: QuadKey }) {
                 {v.hasDue && <span style={{ color: v.dueColor }}><Icon n="calendar" size={12} />{v.dueLabel}</span>}
                 {stepCount(q) && <span className="tnum">{stepCount(q)} steps</span>}
                 {withNames(q, data.companions) && <span style={{ gap: 4 }}><Icon n="users" size={11} />{withNames(q, data.companions)}</span>}
-                {v.campaignName && <span className="camp-tag" title={v.campaignName} style={{ gap: 4, padding: '1px 7px', maxWidth: 180 }}><Icon n="flag" size={10} /><span className="ellipsis">{v.campaignName}</span></span>}
               </div>
               <StepChecklist compact quest={q} onToggle={(sid) => actions.toggleStep(q.id, sid)} />
-              <div className="note-foot">
-                <span>+{v.xp} XP</span>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }} aria-label={v.gold + ' gold'}>+{v.gold}<span style={{ color: 'var(--color-accent-600)' }}><Icon n="coins" size={12} /></span></span>
-              </div>
+              <NoteFoot v={v} />
             </div>
           );
         })}

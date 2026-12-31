@@ -20,11 +20,13 @@ function Kicker({ quad, campName }: { quad: QuadKey; campName?: string }) {
   );
 }
 
-function RewardBadge({ q }: { q: Pick<Quest, 'size' | 'quad'> }) {
+function RewardBadge({ q }: { q: Pick<Quest, 'size' | 'quad' | 'campaign'> }) {
+  const { data } = useStore();
   const r = reward(q);
+  const camp = q.campaign ? data.camps[q.campaign] : undefined;
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', fontSize: 13 }}>
-      <span className="pill" style={{ fontSize: 13, padding: '3px 9px' }}><Icon n="sparkles" size={13} />+{r.xp} XP · +{r.gold} gold</span>
+      <span className="pill" style={{ fontSize: 13, padding: '3px 9px' }}><Icon n="sparkles" size={13} />+{r.xp} XP{camp ? <> · <Icon n="flag" size={11} />{camp.name}</> : ''} · +{r.gold} gold</span>
     </div>
   );
 }
